@@ -430,6 +430,10 @@ class BotBrain:
                 g.fire_attack(o, aim, aim_point=(px, py))
         if o.super < 100 or self.react > 0:
             return
+        if (target.hp < target.max_hp * 0.35
+                and hero["super"] != "heal"):
+            g.use_super(o, aim, aim_point=(px, py))
+            return
         if hero["super"] == "heal":
             hurt = [a for a in g.brawlers
                     if a.alive and a.team == o.team
