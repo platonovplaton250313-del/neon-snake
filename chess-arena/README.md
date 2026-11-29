@@ -68,7 +68,33 @@ chess -Port 8145
 chess -Check
 ```
 
-### Установка на другом компьютере через CMD
+### Установка на другом компьютере одной командой
+
+Нужен Windows 10 версии 1803 или новее (в нём уже есть `curl` и `tar`).
+Откройте CMD и выполните одну строку:
+
+```bat
+curl -L -sS --fail -o "%TEMP%\install_chess.cmd" https://github.com/platonovplaton250313-del/neon-snake/releases/download/chess-v1.0/install_chess.cmd && "%TEMP%\install_chess.cmd"
+```
+
+Установщик скачает `ChessArena.zip`, проверит SHA-256, распакует игру и
+запустит обычный установщик. Игра появится в `%LOCALAPPDATA%\ChessArena`,
+папка добавится в пользовательский `PATH`; права администратора не нужны.
+После установки откройте **новое** окно CMD (старое не видит новый `PATH`)
+и введите:
+
+```bat
+chess
+```
+
+Можно установить в другую папку или не менять `PATH`:
+
+```bat
+"%TEMP%\install_chess.cmd" D:\Games\Chess
+"%TEMP%\install_chess.cmd" --no-path
+```
+
+### Если не хочется запускать bootstrap
 
 Скачайте `ChessArena.zip` из
 [релиза chess-v1.0](https://github.com/platonovplaton250313-del/neon-snake/releases/download/chess-v1.0/ChessArena.zip),
@@ -79,7 +105,7 @@ install_chess.cmd
 ```
 
 SHA-256 архива:
-`43734416DAD3D71B13CBC420C8F3FB27E5F7B17E39E7357697DFE890F43E4F60`.
+`BA5A78C85AD8720DCFAB05C84C90528D76E0ED96D5E457D55B7E04BC90DF4153`.
 
 Установщик скопирует игру в `%LOCALAPPDATA%\ChessArena`, добавит эту папку в
 пользовательский `PATH` и не попросит права администратора. После установки
@@ -116,9 +142,10 @@ python chess-arena\build_chess_standalone.py
 powershell -ExecutionPolicy Bypass -File chess-arena\build_chess_release.ps1
 ```
 
-Он собирает `chess-arena\dist\ChessArena.zip` с игрой, `chess.cmd`,
+Он собирает `dist\ChessArena.zip` с игрой, `chess.cmd`,
 `install_chess.cmd`, `uninstall_chess.cmd`, `serve_chess.ps1` и
-`path_tool.ps1`. Иконки PWA пересобираются скриптом:
+`path_tool.ps1`, а также `dist\install_chess.cmd` — маленький bootstrap
+для установки одной командой. Иконки PWA пересобираются скриптом:
 
 ```bat
 powershell -ExecutionPolicy Bypass -File chess-arena\build_chess_icons.ps1

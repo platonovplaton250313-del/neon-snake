@@ -55,3 +55,22 @@
 
 Готовые сборки и установщики:
 <https://github.com/platonovplaton250313-del/neon-snake/releases>.
+
+## Установка CHESS ARENA одной командой
+
+Windows 10/11, откройте CMD и выполните одну строку:
+
+```bat
+curl -L -sS --fail -o "%TEMP%\install_chess.cmd" https://github.com/platonovplaton250313-del/neon-snake/releases/download/chess-v1.0/install_chess.cmd && "%TEMP%\install_chess.cmd"
+```
+
+Установщик скачает игру, проверит SHA-256 и установит её в
+`%LOCALAPPDATA%\ChessArena`. Затем откройте **новое** окно CMD:
+
+```bat
+chess
+```
+
+Удалить игру вместе с записью в `PATH`:
+`%LOCALAPPDATA%\ChessArena\uninstall_chess.cmd`.
+Подробности и установка без интернета — в [CHESS ARENA](chess-arena/README.md).

@@ -1,4 +1,4 @@
-# Build chess-arena\dist\ChessArena.zip - a portable CHESS ARENA folder for Windows.
+# Build dist\ChessArena.zip and dist\install_chess.cmd for Windows.
 #
 # The archive contains:
 #   ChessArena\chess\              game files (incl. chess icons and Stockfish)
@@ -7,6 +7,9 @@
 #   ChessArena\uninstall_chess.cmd
 #   ChessArena\serve_chess.ps1
 #   ChessArena\path_tool.ps1
+#
+# install_chess.cmd is the small bootstrap downloaded by the one-command
+# installer. Its checksum is filled in automatically after the archive is built.
 #
 # Usage (from the repository root):
 #   powershell -ExecutionPolicy Bypass -File chess-arena\build_chess_release.ps1
@@ -20,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $root
-$dist = Join-Path $root 'dist'
+$dist = Join-Path $repo 'dist'
 $demo = Join-Path $repo 'docs\chess'
 
 if (-not (Test-Path -LiteralPath (Join-Path $demo 'index.html'))) {
@@ -73,11 +76,29 @@ try {
 
     $item = Get-Item -LiteralPath $Output
     $hash = Get-FileHash -LiteralPath $Output -Algorithm SHA256
+
+    $bootstrapTemplate = Join-Path $root 'bootstrap\install_chess.cmd'
+    if (-not (Test-Path -LiteralPath $bootstrapTemplate)) {
+        throw "Missing bootstrap template: $bootstrapTemplate"
+    }
+    $bootstrapOut = Join-Path (Split-Path -Parent $Output) 'install_chess.cmd'
+    $text = [System.IO.File]::ReadAllText($bootstrapTemplate)
+    if ($text -notmatch '@SHA256@') {
+        throw 'Bootstrap template has no @SHA256@ placeholder.'
+    }
+    $text = $text.Replace('@SHA256@', $hash.Hash)
+    [System.IO.File]::WriteAllText(
+        $bootstrapOut,
+        $text,
+        (New-Object System.Text.UTF8Encoding($false))
+    )
+
     Write-Host ''
     Write-Host 'CHESS ARENA release built' -ForegroundColor Green
     Write-Host "  file : $($item.FullName)"
     Write-Host "  size : $([math]::Round($item.Length / 1MB, 2)) MB"
     Write-Host "  sha  : $($hash.Hash)"
+    Write-Host "  boot : $bootstrapOut"
     Write-Host ''
 }
 finally {
