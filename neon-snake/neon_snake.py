@@ -31,6 +31,9 @@ import tkinter as tk
 from collections import deque
 from datetime import date, timedelta
 
+from neon_snake_online import (OnlineLink, broker_name, room_code,
+                               sanitize_room)
+
 try:                     # звук есть только на Windows
     import winsound
 except Exception:        # pragma: no cover
@@ -145,6 +148,11 @@ PROMO_CODES = {
 
 NET_PORT = 45871
 NET_MATCH_TIME = 90.0
+NET_ONLINE_PING = 3.0
+NET_ONLINE_STATE_INTERVAL = 0.25
+NET_ONLINE_TIMEOUT = 15.0
+NET_RECONNECT_MAX = 3
+NET_RECONNECT_DELAY = 1.2
 BOT_STYLES = (
     ("НИО", ("#ff9ad0", "#ff4d9d", "#7a1f52")),
     ("ВОЛЬТ", ("#ffe9a0", "#ffb347", "#7a4a16")),
@@ -579,6 +587,20 @@ class Game:
         self.net_lost = False
         self.net_menu_sel = 0
         self.net_last_role = None
+        self.net_online = False
+        self.net_room = ""
+        self.net_broker = ""
+        self.net_peer_id = ""
+        self.net_ready = False
+        self.net_started = False
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        self.net_reconnects = 0
+        self.net_reconnect_at = 0.0
+        self.net_reconnecting = False
+        self.net_host_skin = "classic"
+        self.net_host_cheats = default_cheat_flags()
         self.player_colors = None
         self.rivals = []
 
@@ -1099,7 +1121,286 @@ class Game:
         self.state = "netconnect"
         self.play_sound("menu")
 
+    def host_online(self):
+        self.stop_net()
+        code = room_code()
+        self.net_online = True
+        self.net_role = "host"
+        self.net_room = code
+        self.net_broker = broker_name(code)
+        self.net_status = ""
+        self.net_peer_id = ""
+        self.net_ready = False
+        self.net_started = False
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        self.net_reconnects = 0
+        self.net_reconnecting = False
+        try:
+            self.net = OnlineLink("host", code)
+            self.net.start()
+        except Exception as exc:
+            self.net = None
+            self.net_online = False
+            self.net_status = "ОНЛАЙН НЕДОСТУПЕН: %s" % exc
+            self.state = "netmenu"
+            return
+        self.state = "netwait"
+        self.play_sound("menu")
+
+    def join_online(self):
+        from tkinter import simpledialog
+        value = simpledialog.askstring(
+            "ОНЛАЙН-ИГРА",
+            "КОД КОМНАТЫ (5 СИМВОЛОВ):",
+            initialvalue=self.net_room, parent=self.root)
+        if value:
+            self.join_online_code(value)
+
+    def join_online_code(self, value):
+        code = sanitize_room(value)
+        if len(code) != 5:
+            self.net_status = "КОД ДОЛЖЕН БЫТЬ ИЗ 5 СИМВОЛОВ"
+            self.state = "netmenu"
+            self.play_sound("menu")
+            return False
+        self.stop_net()
+        self.net_online = True
+        self.net_role = "client"
+        self.net_room = code
+        self.net_broker = broker_name(code)
+        self.net_status = "ПОДКЛЮЧАЕМСЯ К БРОКЕРУ..."
+        self.net_peer_id = "pc-g-%04x" % random.randint(0, 0xFFFF)
+        self.net_ready = False
+        self.net_started = False
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        self.net_reconnects = 0
+        self.net_reconnecting = False
+        try:
+            self.net = OnlineLink("guest", code)
+            self.net.start()
+        except Exception as exc:
+            self.net = None
+            self.net_online = False
+            self.net_status = "ОНЛАЙН НЕДОСТУПЕН: %s" % exc
+            self.state = "netmenu"
+            return False
+        self.state = "netconnect"
+        self.play_sound("menu")
+        return True
+
+    def _online_loadout_payload(self):
+        """Поля сразу для ПК и для PWA: sk/ch и skin/cheats."""
+        skin = self.eco["skin"]
+        return {
+            "sk": skin,
+            "ch": self.cheat_flags(),
+            "skin": skin,
+            "cheats": self.active_cheat_ids(),
+        }
+
+    @staticmethod
+    def _online_read_cheats(msg):
+        flags = default_cheat_flags()
+        raw = msg.get("ch")
+        if isinstance(raw, dict):
+            for cid in flags:
+                flags[cid] = bool(raw.get(cid))
+            return flags
+        raw = msg.get("cheats")
+        if isinstance(raw, (list, tuple)):
+            for cid in raw:
+                if cid in flags:
+                    flags[cid] = True
+        return flags
+
+    @staticmethod
+    def _online_read_skin(msg):
+        skin = msg.get("sk")
+        if not skin:
+            skin = msg.get("skin")
+        return valid_skin_id(skin or "classic")
+
+    def _online_send_join(self):
+        if not self.net_online or self.net is None or self.net_role != "client":
+            return
+        payload = {"t": "join", "v": 1, "id": self.net_peer_id}
+        payload.update(self._online_loadout_payload())
+        self.net.send(payload)
+        self.net_join_attempts += 1
+        self.net_join_at = self.time
+
+    def _online_apply_join(self, msg):
+        if not self.net_online or self.net is None or self.net_role != "host":
+            return
+        peer_id = str(msg.get("id") or "")[:24]
+        if self.net_peer_id and peer_id and peer_id != self.net_peer_id:
+            return
+        if peer_id:
+            self.net_peer_id = peer_id
+        if not self.net_started:
+            self.net_started = True
+            welcome = {"t": "welcome", "v": 1}
+            welcome.update(self._online_loadout_payload())
+            self.net.send(welcome)
+            self._begin_net_play()
+            self._net_apply_loadout(msg)
+            self._net_host_send(0.0, force=True)
+        else:
+            self._net_apply_loadout(msg)
+            self._net_host_send(0.0, force=True)
+
+    def _online_apply_welcome(self, msg):
+        if not self.net_online or self.net_role != "client":
+            return
+        self.net_host_skin = self._online_read_skin(msg)
+        self.net_host_cheats = self._online_read_cheats(msg)
+        if not self.net_started:
+            self.net_started = True
+            self._begin_net_play()
+
+    def _online_peer_left(self):
+        self.net_last_role = self.net_role
+        if self.state == "playing":
+            self.net_status = "СВЯЗЬ ПОТЕРЯНА"
+            self._net_disconnect()
+            return
+        if self.state in ("netwait", "netconnect"):
+            if self.net_role == "host":
+                self.net_started = False
+                self.net_peer_id = ""
+                self.net_status = "ИГРОК ОТКЛЮЧИЛСЯ · ЖДЁМ"
+            else:
+                self.stop_net()
+                self.net_status = "ХОСТ ЗАКРЫЛ КОМНАТУ"
+                self.state = "netmenu"
+            return
+        self.stop_net()
+
+    def _online_lost(self):
+        """Потеря связи с брокером: в лобби пробуем переподключиться."""
+        self.net_last_role = self.net_role
+        if self.state == "playing":
+            self.net_status = "СВЯЗЬ ПОТЕРЯНА"
+            self._net_disconnect()
+            return
+        if self.state in ("netwait", "netconnect"):
+            self.net_reconnects += 1
+            if self.net_reconnects > NET_RECONNECT_MAX:
+                self.stop_net()
+                self.net_status = "НЕТ СВЯЗИ С БРОКЕРОМ · ПРОВЕРЬТЕ ИНТЕРНЕТ"
+                self.state = "netmenu"
+                return
+            self.net_status = "СВЯЗЬ С БРОКЕРОМ ПОТЕРЯНА · ПЕРЕПОДКЛЮЧАЕМСЯ"
+            old, self.net = self.net, None
+            if old is not None:
+                old.close()
+            self.net_ready = False
+            self.net_reconnecting = True
+            self.net_reconnect_at = time.monotonic() + NET_RECONNECT_DELAY
+            return
+        self.stop_net()
+
+    def _online_reconnect(self):
+        if not self.net_online or self.net is not None:
+            return
+        code, role = self.net_room, self.net_role
+        if not code or role not in ("host", "client"):
+            return
+        link_role = "host" if role == "host" else "guest"
+        self.net_reconnecting = False
+        self.net_ready = False
+        self.net_started = False
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        try:
+            self.net = OnlineLink(link_role, code)
+            self.net.start()
+            if role == "host":
+                self.net_status = "ПЕРЕПОДКЛЮЧИЛИСЬ · ЖДЁМ ИГРОКА"
+            else:
+                self.net_status = "ПЕРЕПОДКЛЮЧИЛИСЬ · ИЩЕМ КОМНАТУ"
+        except Exception:
+            self.net = None
+            self.net_reconnects += 1
+            if self.net_reconnects > NET_RECONNECT_MAX:
+                self.stop_net()
+                self.net_status = "НЕТ СВЯЗИ С БРОКЕРОМ · ПРОВЕРЬТЕ ИНТЕРНЕТ"
+                self.state = "netmenu"
+            else:
+                self.net_reconnecting = True
+                self.net_reconnect_at = time.monotonic() + NET_RECONNECT_DELAY
+
+    def _online_keepalive(self):
+        link = self.net
+        if not self.net_online or link is None or not link.ready:
+            return
+        now = time.monotonic()
+        if now - self.net_ping_at >= NET_ONLINE_PING:
+            self.net_ping_at = now
+            link.send({"t": "ping"})
+        if self.state == "playing" and now - link.last_peer > NET_ONLINE_TIMEOUT:
+            self.net_status = "СВЯЗЬ С СОПЕРНИКОМ ПОТЕРЯНА"
+            self._net_disconnect()
+
+    def _poll_online_lobby(self):
+        link = self.net
+        if link is None:
+            if (self.net_online and self.net_reconnecting and
+                    time.monotonic() >= self.net_reconnect_at):
+                self._online_reconnect()
+            return
+        while True:
+            try:
+                msg = link.events.get_nowait()
+            except queue.Empty:
+                break
+            kind = msg.get("t")
+            if kind == "ready":
+                self.net_ready = True
+                self.net_reconnects = 0
+                self.net_reconnecting = False
+                if self.net_role == "host":
+                    self.net_status = "КОМНАТА ГОТОВА · ЖДЁМ ИГРОКА"
+                else:
+                    self.net_status = "ИЩЕМ КОМНАТУ %s…" % self.net_room
+                    self._online_send_join()
+            elif kind == "join" and self.net_role == "host":
+                self.net_reconnects = 0
+                self._online_apply_join(msg)
+            elif kind == "welcome" and self.net_role == "client":
+                self.net_reconnects = 0
+                self._online_apply_welcome(msg)
+            elif kind == "state" and self.net_role == "client":
+                if not self.net_started:
+                    self.net_started = True
+                    self._begin_net_play()
+                self._apply_net_state(msg)
+            elif kind == "bye":
+                self._online_peer_left()
+            elif kind == "closed":
+                self._online_lost()
+            if self.state not in ("netwait", "netconnect"):
+                return
+        if (self.net_online and self.net_role == "client" and
+                self.state == "netconnect" and self.net_ready and
+                not self.net_started):
+            if self.time - self.net_join_at >= NET_ONLINE_PING:
+                if self.net_join_attempts >= 8:
+                    self.stop_net()
+                    self.net_status = "ХОСТ НЕ ОТВЕЧАЕТ · ПРОВЕРЬТЕ КОД"
+                    self.state = "netmenu"
+                else:
+                    self._online_send_join()
+
     def _poll_lobby(self):
+        if self.net_online:
+            self._poll_online_lobby()
+            return
         if self.net_server is not None:
             try:
                 msg = self.net_server.events.get_nowait()
@@ -1132,6 +1433,7 @@ class Game:
         self.net_lost = False
         self.net_have_state = False
         self.net_send_timer = 0.0
+        self.net_started = True
         self.particles.clear()
         self.rings.clear()
         self.floats.clear()
@@ -1140,6 +1442,8 @@ class Game:
         self.acc = 0.0
         if self.net_role == "host":
             self._net_host_send(0.0, force=True)
+        elif self.net_online:
+            self._online_send_join()
         else:
             self._net_send_loadout()
         self.play_sound("menu")
@@ -1154,6 +1458,20 @@ class Game:
         self.net_role = None
         self.net_have_state = False
         self.net_send_timer = 0.0
+        self.net_online = False
+        self.net_ready = False
+        self.net_started = False
+        self.net_peer_id = ""
+        self.net_room = ""
+        self.net_broker = ""
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        self.net_reconnects = 0
+        self.net_reconnect_at = 0.0
+        self.net_reconnecting = False
+        self.net_host_skin = "classic"
+        self.net_host_cheats = default_cheat_flags()
         self.player_colors = None
 
     def leave_net(self):
@@ -1162,8 +1480,12 @@ class Game:
 
     def _net_menu_action(self):
         if self.net_menu_sel == 0:
-            self.host_net()
+            self.host_online()
         elif self.net_menu_sel == 1:
+            self.join_online()
+        elif self.net_menu_sel == 2:
+            self.host_net()
+        elif self.net_menu_sel == 3:
             self.join_net()
         else:
             self.back_to_menu()
@@ -1552,12 +1874,8 @@ class Game:
         if self.net_role != "host" or not self.rivals:
             return
         rival = self.rivals[0]
-        skin = valid_skin_id(msg.get("sk"))
-        flags = default_cheat_flags()
-        raw = msg.get("ch")
-        if isinstance(raw, dict):
-            for cid in flags:
-                flags[cid] = bool(raw.get(cid))
+        skin = self._online_read_skin(msg)
+        flags = self._online_read_cheats(msg)
         rival["skin"] = skin
         rival["colors"] = self._skin_palette(skin, self.time)
         rival["cheats"] = flags
@@ -1588,7 +1906,9 @@ class Game:
         self.net_send_timer -= dt
         if self.net_send_timer > 0.0 and not force:
             return
-        self.net_send_timer = 0.05
+        # Публичные MQTT/WSS-брокеры теряют сообщения при 10 Гц.
+        # 4 Гц достаточно для пошаговой змейки и надёжнее в онлайне.
+        self.net_send_timer = NET_ONLINE_STATE_INTERVAL if self.net_online else 0.05
         msg = {
             "t": "state",
             "p1": {"b": [list(c) for c in self.snake],
@@ -1630,12 +1950,16 @@ class Game:
         p1 = msg.get("p1") or {}
         host_body = parse_cells(p1.get("b"))
         host_prev = parse_cells(p1.get("pv"))
-        host_skin = valid_skin_id(p1.get("sk") or "classic")
-        host_flags = default_cheat_flags()
-        raw_flags = p1.get("ch")
-        if isinstance(raw_flags, dict):
-            for cid in host_flags:
-                host_flags[cid] = bool(raw_flags.get(cid))
+        # PWA-хост не кладёт скин и читы в каждый state: они приходят
+        # один раз в welcome. Для совместимости берём их оттуда.
+        if "sk" in p1 or "skin" in p1:
+            host_skin = self._online_read_skin(p1)
+        else:
+            host_skin = valid_skin_id(self.net_host_skin)
+        if "ch" in p1 or "cheats" in p1:
+            host_flags = self._online_read_cheats(p1)
+        else:
+            host_flags = dict(self.net_host_cheats)
         host_colors = self._skin_palette(host_skin, self.time)
         if not self.rivals:
             rival = self._make_rival("ХОСТ", host_colors, host_body or [],
@@ -1738,7 +2062,7 @@ class Game:
                 self._apply_net_state(msg)
             elif kind == "over" and self.net_role == "client":
                 self._net_end_client(msg)
-            elif kind == "closed":
+            elif kind in ("bye", "closed"):
                 self._net_disconnect()
                 break
 
@@ -1785,6 +2109,8 @@ class Game:
         self.particles = [p for p in self.particles if p.update(dt)]
         self.rings = [r for r in self.rings if r.update(dt)]
         self.floats = [f for f in self.floats if f.update(dt)]
+
+        self._online_keepalive()
 
         if self.state in ("netwait", "netconnect"):
             self._poll_lobby()
@@ -2170,10 +2496,10 @@ class Game:
 
         elif self.state == "netmenu":
             if up:
-                self.net_menu_sel = (self.net_menu_sel - 1) % 3
+                self.net_menu_sel = (self.net_menu_sel - 1) % 5
                 self.play_sound("menu")
             elif down:
-                self.net_menu_sel = (self.net_menu_sel + 1) % 3
+                self.net_menu_sel = (self.net_menu_sel + 1) % 5
                 self.play_sound("menu")
             elif enter:
                 self._net_menu_action()
@@ -2663,6 +2989,7 @@ class Game:
         title = MODE_NAMES.get(self.mode, "")
         if self.mode == "net" and self.net_role:
             title += " · " + ("ХОСТ" if self.net_role == "host" else "ГОСТЬ")
+            title += " · ОНЛАЙН" if self.net_online else " · ЛОКАЛЬНО"
         elif self.mode == "bots":
             title += " · " + "  ".join(
                 "%s %d" % (r["name"], r["score"]) for r in self.rivals)
@@ -3108,32 +3435,36 @@ class Game:
 
     # ------------------------------------------------ сетевое лобби
     def draw_netmenu(self):
-        x0, y0 = FX + 120, FY + 96
-        x1, y1 = FX + FIELD_W - 120, FY + FIELD_H - 96
+        x0, y0 = FX + 110, FY + 76
+        x1, y1 = FX + FIELD_W - 110, FY + FIELD_H - 76
         self._panel(x0, y0, x1, y1, 22)
         cx = (x0 + x1) / 2
-        self._glow_text(cx, y0 + 40, "СЕТЕВАЯ ИГРА", 24, CYAN, "#0e5c78")
-        self._t(cx, y0 + 68, text="локальная сеть · TCP · один хост и один гость",
+        self._glow_text(cx, y0 + 38, "СЕТЕВАЯ ИГРА", 24, CYAN, "#0e5c78")
+        self._t(cx, y0 + 64,
+                text="онлайн по коду комнаты · или локальная сеть по IP",
                 font=(F_UI, 9, "italic"), fill="#5f7d9e")
 
         pulse = 0.5 + 0.5 * math.sin(self.time * 3.2)
-        labels = ("СОЗДАТЬ ИГРУ (ХОСТ)", "ПОДКЛЮЧИТЬСЯ", "НАЗАД")
+        labels = ("СОЗДАТЬ ОНЛАЙН-КОМНАТУ", "ВОЙТИ ПО КОДУ",
+                  "ХОСТ В ЛОКАЛЬНОЙ СЕТИ", "ПОДКЛЮЧИТЬСЯ ПО IP", "НАЗАД")
         for i, label in enumerate(labels):
             selected = (i == self.net_menu_sel)
-            hot = MAGENTA if i == 2 else CYAN
-            self._button(cx, y0 + 116 + i * 50, 310, 38, label,
+            hot = MAGENTA if i == 4 else (GOLD if i < 2 else CYAN)
+            self._button(cx, y0 + 98 + i * 44, 360, 36, label,
                          pulse if selected else 0.0, hot=hot, active=selected)
 
-        self._t(cx, y0 + 244, text="порт %d" % self.net_port,
-                font=(F_UI, 8), fill="#435572")
-        self._t(cx, y0 + 262,
-                text="хост сообщает свой IP, гость вводит его вручную",
-                font=(F_UI, 8), fill="#5f7d9e")
+        self._t(cx, y0 + 306,
+                text="онлайн: интернет нужен обоим, первый символ кода выбирает брокер",
+                font=(F_UI, 8), fill="#5f7d9e", width=x1 - x0 - 30)
+        self._t(cx, y0 + 324,
+                text="локально: порт %d, хост сообщает IP, гость вводит его вручную" %
+                     self.net_port,
+                font=(F_UI, 8), fill="#435572", width=x1 - x0 - 30)
         if self.net_status:
-            self._t(cx, y0 + 284, text=self.net_status,
+            self._t(cx, y0 + 344, text=self.net_status,
                     font=(F_UI, 8, "bold"), fill="#ff8fc0", width=x1 - x0 - 40)
-        self._t(cx, y0 + 306, text="↑ ↓ — выбор      Enter — открыть      Esc — назад",
-                font=(F_UI, 9), fill=MUTED)
+        self._t(cx, y0 + 360, text="↑ ↓ — выбор      Enter — открыть      Esc — назад",
+                font=(F_UI, 8), fill=MUTED)
 
     def draw_netwait(self):
         x0, y0 = FX + 120, FY + 110
@@ -3141,7 +3472,40 @@ class Game:
         self._panel(x0, y0, x1, y1, 22)
         cx = (x0 + x1) / 2
         waiting = self.state == "netwait"
-        if waiting:
+        dots = "." * (1 + int(self.time * 2) % 3)
+
+        if self.net_online:
+            if waiting:
+                self._glow_text(cx, y0 + 44, "ОНЛАЙН-КОМНАТА", 22, CYAN, "#0e5c78")
+                self._t(cx, y0 + 76,
+                        text="сообщите код другу — он введёт его в игре",
+                        font=(F_UI, 9, "italic"), fill="#5f7d9e")
+                self._t(cx, y0 + 112, text="КОД КОМНАТЫ",
+                        font=(F_UI, 8, "bold"), fill=MUTED)
+                self._glow_text(cx, y0 + 152, self.net_room or "—", 34,
+                                GOLD, "#6a4310")
+                self._t(cx, y0 + 194,
+                        text="брокер %s · интернет" % (self.net_broker or "—"),
+                        font=(F_UI, 9), fill="#8fa9c8")
+                self._t(cx, y0 + 224,
+                        text="на другом устройстве: СЕТЕВАЯ ИГРА → ВОЙТИ ПО КОДУ",
+                        font=(F_UI, 8), fill="#6d86a6", width=x1 - x0 - 50)
+                self._t(cx, y0 + 242, text="ЖДЁМ ИГРОКА" + dots,
+                        font=(F_UI, 10, "bold"), fill=mix(CYAN, "#ffffff", 0.3))
+            else:
+                self._glow_text(cx, y0 + 44, "ПОДКЛЮЧЕНИЕ", 22, VIOLET, "#3a1a66")
+                self._t(cx, y0 + 76,
+                        text="комната %s · брокер %s" %
+                             (self.net_room or "—", self.net_broker or "—"),
+                        font=(F_UI, 9), fill="#8fa9c8")
+                self._glow_text(cx, y0 + 122, self.net_room or "—", 30,
+                                GOLD, "#6a4310")
+                self._t(cx, y0 + 164, text="ИЩЕМ ХОСТА" + dots,
+                        font=(F_UI, 11, "bold"), fill=mix(VIOLET, "#ffffff", 0.35))
+                self._t(cx, y0 + 204,
+                        text="если код верный, матч начнётся автоматически",
+                        font=(F_UI, 8), fill="#6d86a6", width=x1 - x0 - 50)
+        elif waiting:
             self._glow_text(cx, y0 + 44, "ОЖИДАНИЕ ИГРОКА", 22, CYAN, "#0e5c78")
             self._t(cx, y0 + 78, text="запусти игру на другом ПК и подключись",
                     font=(F_UI, 9, "italic"), fill="#5f7d9e")
@@ -3150,19 +3514,20 @@ class Game:
             self._t(cx, y0 + 150, text="%s:%d" % (self.net_lan_ip, self.net_port),
                     font=(F_TITLE, 22, "bold"), fill=GOLD)
             self._t(cx, y0 + 190,
-                    text="на другом ПК: МИНИ-ИГРЫ → СЕТЕВАЯ ИГРА → ПОДКЛЮЧИТЬСЯ",
+                    text="на другом ПК: МИНИ-ИГРЫ → СЕТЕВАЯ ИГРА → ПОДКЛЮЧИТЬСЯ ПО IP",
                     font=(F_UI, 8), fill="#6d86a6", width=x1 - x0 - 50)
-            dots = "." * (1 + int(self.time * 2) % 3)
             self._t(cx, y0 + 228, text="ЖДЁМ" + dots,
                     font=(F_UI, 10, "bold"), fill=mix(CYAN, "#ffffff", 0.3))
         else:
             self._glow_text(cx, y0 + 44, "ПОДКЛЮЧЕНИЕ", 22, VIOLET, "#3a1a66")
             self._t(cx, y0 + 78, text="хост: %s:%d" % (self.net_ip, self.net_port),
                     font=(F_UI, 10), fill="#8fa9c8")
-            dots = "." * (1 + int(self.time * 2) % 3)
             self._t(cx, y0 + 128, text="СОЕДИНЯЕМСЯ" + dots,
                     font=(F_UI, 11, "bold"), fill=mix(VIOLET, "#ffffff", 0.35))
-        self._t(cx, y0 + 270, text="Esc — отмена", font=(F_UI, 9), fill=MUTED)
+        if self.net_status:
+            self._t(cx, y0 + 270, text=self.net_status,
+                    font=(F_UI, 8, "bold"), fill="#ff8fc0", width=x1 - x0 - 50)
+        self._t(cx, y0 + 292, text="Esc — отмена", font=(F_UI, 9), fill=MUTED)
 
     # ------------------------------------------------ мини-игры
     def draw_modes(self):
@@ -3213,7 +3578,8 @@ class Game:
         self._t(cx, y0 + 444,
                 text="↑ ↓ — выбор      Enter / 1..6 — начать      Esc — назад",
                 font=(F_UI, 9), fill=MUTED)
-        self._t(cx, y0 + 464, text="сетевой режим: один игрок создаёт игру, второй подключается по IP",
+        self._t(cx, y0 + 464,
+                text="сетевая игра: онлайн по коду комнаты или локальная сеть по IP",
                 font=(F_UI, 8), fill="#435572")
 
     # ------------------------------------------------ настройки
@@ -3410,6 +3776,23 @@ class Game:
 
 # ---------------------------------------------------------------- запуск
 def main():
+    # По умолчанию — Pygame-окно. Если pygame недоступен или не смог
+    # запуститься, остаётся прежняя tkinter-версия (NEON_SNAKE_TK=1
+    # принудительно включает её для отладки).
+    if os.environ.get("NEON_SNAKE_TK") != "1":
+        try:
+            import neon_snake_pygame
+        except ImportError:
+            pass
+        else:
+            try:
+                return neon_snake_pygame.main()
+            except Exception:
+                _write_error(traceback.format_exc())
+    return _main_tk()
+
+
+def _main_tk():
     try:
         game = Game()
     except Exception:

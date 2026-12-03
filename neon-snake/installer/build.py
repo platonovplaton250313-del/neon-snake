@@ -46,6 +46,9 @@ def main():
 
     run(common + ["--windowed", "--name", "NeonSnake",
                   "--icon", ICON,
+                  "--hidden-import", "neon_snake_pygame",
+                  "--hidden-import", "neon_snake_online",
+                  "--add-data", ICON + ";assets",
                   "--workpath", os.path.join(BUILD, "game"),
                   "--specpath", os.path.join(BUILD, "game"),
                   GAME_SRC])
