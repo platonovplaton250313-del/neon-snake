@@ -17,6 +17,7 @@ neon-snake/neon_snake_save.json
 neon-snake/neon_snake_best.json
 neon-snake/neon_snake_error.log
 neon-brawl/neon_brawl_save.json
+neon-2048/neon_2048_best.json
 
 # IDE
 .idea/

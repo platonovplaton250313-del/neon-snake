@@ -9,11 +9,13 @@
 | --- | --- | --- | --- | --- |
 | **NEON SNAKE** | Неоновая змейка: шесть режимов, магазин, скины, боты и сетевая игра. Windows-версия и мобильная PWA. | `neon-snake/`, `docs/` | `neon-snake\snake.cmd` или `snake` после установки | [PWA](https://platonovplaton250313-del.github.io/neon-snake/) |
 | **NEON BRAWL** | Динамичная арена 3×3: шесть бойцов, две команды и неоновые сражения на Python/tkinter. | `neon-brawl/` | `neon-brawl\brawl.cmd` | — |
+| **NEON 2048** | Классическая 2048 в неоновом оформлении: плавные сдвиги, отмена хода и сохранение рекорда. Только стандартная библиотека Python. | `neon-2048/` | `neon-2048\2048.cmd` | — |
 | **CHESS ARENA** | Шахматы в духе Chess.com: Stockfish 16, шесть уровней, часы, разбор партий, PGN/FEN и задачи. Windows-лаунчер и PWA. | `chess-arena/`, `docs/chess/` | `chess-arena\chess.cmd` или `chess` после установки | [PWA](https://platonovplaton250313-del.github.io/neon-snake/chess/) |
 | **С Днём Матери!** | Анимированная открытка на pygame с объёмным сердцем, акварельным фоном и салютом. | `mothers-day/` | `mothers-day\mothers_day.cmd` | — |
 
 Подробная документация: [NEON SNAKE](neon-snake/README.md) ·
 [NEON BRAWL](neon-brawl/README.md) · [CHESS ARENA](chess-arena/README.md) ·
+[NEON 2048](neon-2048/README.md) ·
 [Открытка](mothers-day/README.md).
 
 ## Структура репозитория
@@ -23,6 +25,7 @@
 ├── neon-snake/      исходники и лаунчеры Windows-версии NEON SNAKE
 │   └── installer/   сборка .exe и установщика
 ├── neon-brawl/      NEON BRAWL целиком
+├── neon-2048/       NEON 2048: игра, запуск и описание
 ├── chess-arena/     лаунчеры, установщик и сборка CHESS ARENA
 ├── mothers-day/     открытка, шрифты и готовая картинка
 ├── docs/            GitHub Pages: PWA NEON SNAKE
@@ -74,3 +77,23 @@ chess
 Удалить игру вместе с записью в `PATH`:
 `%LOCALAPPDATA%\ChessArena\uninstall_chess.cmd`.
 Подробности и установка без интернета — в [CHESS ARENA](chess-arena/README.md).
+
+## Установка NEON 2048 одной командой
+
+Windows 10/11 и Python 3.8+ (`tkinter` входит в стандартную поставку).
+Откройте CMD и выполните одну строку:
+
+```bat
+curl -L -sS --fail -o "%TEMP%\install_2048.cmd" https://github.com/platonovplaton250313-del/neon-snake/releases/download/2048-v1.0/install_2048.cmd && "%TEMP%\install_2048.cmd"
+```
+
+Установщик скачает архив, проверит SHA-256 и установит игру в
+`%LOCALAPPDATA%\Neon2048`. Затем откройте **новое** окно CMD:
+
+```bat
+2048
+```
+
+Удалить игру вместе с записью в `PATH`:
+`%LOCALAPPDATA%\Neon2048\uninstall_2048.cmd`.
+Подробности — в [NEON 2048](neon-2048/README.md).
