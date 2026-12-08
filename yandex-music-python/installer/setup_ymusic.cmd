@@ -82,7 +82,12 @@ if /i "%SRC%"=="%TARGET_APP%" (
     if errorlevel 2 goto copy_failed
 )
 
-copy /Y "%SCRIPT_DIR%uninstall_ymusic.cmd" "%TARGET%\uninstall_ymusic.cmd" >nul
+copy /Y "%SCRIPT_DIR%uninstall_ymusic.cmd" "%TARGET%\uninstall_ymusic_core.cmd" >nul
+if errorlevel 1 goto copy_failed
+(
+    echo @echo off
+    echo call "%%~dp0uninstall_ymusic_core.cmd" "%%~dp0." %%*
+) > "%TARGET%\uninstall_ymusic.cmd"
 if errorlevel 1 goto copy_failed
 copy /Y "%SCRIPT_DIR%path_tool.ps1" "%TARGET%\path_tool.ps1" >nul
 if errorlevel 1 goto copy_failed
