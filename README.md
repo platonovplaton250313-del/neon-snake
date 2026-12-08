@@ -1,7 +1,7 @@
 # NEON PROJECTS
 
-Коллекция небольших игр и открыток. Каждый проект лежит в своей папке,
-запускается независимо и имеет собственный README с подробностями.
+Коллекция игр, открыток, плееров и мини-приложений. Каждый проект лежит
+в своей папке, запускается независимо и имеет собственный README с подробностями.
 
 ## Проекты
 
@@ -12,10 +12,14 @@
 | **NEON 2048** | Классическая 2048 в неоновом оформлении: плавные сдвиги, отмена хода и сохранение рекорда. Только стандартная библиотека Python. | `neon-2048/` | `neon-2048\2048.cmd` | — |
 | **CHESS ARENA** | Шахматы в духе Chess.com: Stockfish 16, шесть уровней, часы, разбор партий, PGN/FEN и задачи. Windows-лаунчер и PWA. | `chess-arena/`, `docs/chess/` | `chess-arena\chess.cmd` или `chess` после установки | [PWA](https://platonovplaton250313-del.github.io/neon-snake/chess/) |
 | **С Днём Матери!** | Анимированная открытка на pygame с объёмным сердцем, акварельным фоном и салютом. | `mothers-day/` | `mothers-day\mothers_day.cmd` | — |
+| **YANDEX MUSIC PYTHON** | Полноценный веб-плеер Яндекс Музыки в окне на Python: официальный сайт, анимированный фон, живой спектр и настоящий эквалайзер. | `yandex-music-python/` | `yandex-music-python\ymusic.cmd` | — |
+| **YANDEX MUSIC MINI** | Мини-плеер поверх окон: текущий трек, обложка, перемотка и управление Яндекс Музыкой через медиасессию Windows. | `yandex-music-mini/` | `yandex-music-mini\ymusic.cmd` | — |
 
 Подробная документация: [NEON SNAKE](neon-snake/README.md) ·
 [NEON BRAWL](neon-brawl/README.md) · [CHESS ARENA](chess-arena/README.md) ·
 [NEON 2048](neon-2048/README.md) ·
+[YANDEX MUSIC PYTHON](yandex-music-python/README.md) ·
+[YANDEX MUSIC MINI](yandex-music-mini/README.md) ·
 [Открытка](mothers-day/README.md).
 
 ## Структура репозитория
@@ -28,6 +32,8 @@
 ├── neon-2048/       NEON 2048: игра, запуск и описание
 ├── chess-arena/     лаунчеры, установщик и сборка CHESS ARENA
 ├── mothers-day/     открытка, шрифты и готовая картинка
+├── yandex-music-python/ веб-плеер Яндекс Музыки на Python
+├── yandex-music-mini/   мини-плеер для Яндекс Музыки
 ├── docs/            GitHub Pages: PWA NEON SNAKE
 │   └── chess/       PWA CHESS ARENA
 ├── README.md        эта страница
@@ -45,6 +51,11 @@
   для NEON SNAKE Python не требуют.
 - **Открытка** — Python 3.9+ и `pygame-ce`; лаунчер предложит установить
   зависимость автоматически.
+- **YANDEX MUSIC PYTHON** — Windows 10/11 (64-бит), интернет и около 1,5 ГБ
+  свободного места. Установщик сам поставит Python 3.12 и PySide6, если их
+  нет; права администратора не нужны.
+- **YANDEX MUSIC MINI** — Windows 10 версии 1809 или новее (либо Windows 11)
+  и Яндекс Музыка: приложение для Windows или браузер. Python не нужен.
 
 ## GitHub Pages
 
@@ -97,3 +108,24 @@ curl -L -sS --fail -o "%TEMP%\install_2048.cmd" https://github.com/platonovplato
 Удалить игру вместе с записью в `PATH`:
 `%LOCALAPPDATA%\Neon2048\uninstall_2048.cmd`.
 Подробности — в [NEON 2048](neon-2048/README.md).
+
+## Установка YANDEX MUSIC PYTHON одной командой
+
+Windows 10/11 (64-бит) и интернет. Откройте CMD и выполните одну строку:
+
+```bat
+curl -L -sS --fail -o "%TEMP%\install_ymusic.cmd" https://github.com/platonovplaton250313-del/neon-snake/releases/download/ymusic-v1.0/install_ymusic.cmd && "%TEMP%\install_ymusic.cmd"
+```
+
+Установщик скачает приложение, проверит SHA-256, при необходимости поставит
+Python 3.12 и PySide6, а затем установит программу в
+`%LOCALAPPDATA%\YandexMusicPython`. После установки откройте **новое** окно CMD:
+
+```bat
+ymusic
+```
+
+Удалить программу, сохранив вход и настройки:
+`%LOCALAPPDATA%\YandexMusicPython\uninstall_ymusic.cmd`; полное удаление
+вместе с профилем — `uninstall_ymusic.cmd --purge`.
+Подробности — в [YANDEX MUSIC PYTHON](yandex-music-python/README.md).

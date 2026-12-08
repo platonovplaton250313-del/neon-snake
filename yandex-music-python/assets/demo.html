@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Демо-режим · Яндекс Музыка Python</title>
+<style>
+  :root {
+    --bg: #070912;
+    --panel: rgba(17, 21, 39, .78);
+    --line: rgba(255, 255, 255, .1);
+    --text: #f3f5ff;
+    --muted: #98a1c2;
+    --violet: #8b5cf6;
+    --pink: #f472b6;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    overflow-x: hidden;
+  }
+  .aurora {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background:
+      radial-gradient(60% 55% at 12% 8%, rgba(139, 92, 246, .42), transparent 62%),
+      radial-gradient(55% 60% at 88% 18%, rgba(244, 114, 182, .28), transparent 60%),
+      radial-gradient(70% 70% at 55% 100%, rgba(34, 211, 238, .22), transparent 64%),
+      #070912;
+    filter: saturate(1.1);
+  }
+  .aurora::after {
+    content: "";
+    position: absolute;
+    inset: -30%;
+    background: conic-gradient(from 90deg at 50% 50%, transparent 0deg, rgba(139, 92, 246, .12) 70deg, transparent 140deg, rgba(34, 211, 238, .1) 220deg, transparent 300deg);
+    animation: spin 36s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .grain {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: .05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
+  }
+  main {
+    width: min(1040px, calc(100% - 64px));
+    margin: 0 auto;
+    padding: 48px 0 56px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    letter-spacing: .18em;
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .brand .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--violet), var(--pink));
+    box-shadow: 0 0 14px rgba(139, 92, 246, .9);
+  }
+  .badge {
+    margin-left: auto;
+    padding: 5px 10px;
+    border: 1px solid rgba(139, 92, 246, .45);
+    border-radius: 999px;
+    color: #c9b8ff;
+    font-size: 10px;
+    letter-spacing: .14em;
+    background: rgba(139, 92, 246, .1);
+  }
+  .hero {
+    margin: 64px 0 32px;
+    max-width: 780px;
+  }
+  h1 {
+    margin: 0 0 18px;
+    font-size: clamp(34px, 5vw, 58px);
+    line-height: 1.04;
+    letter-spacing: -0.025em;
+    font-weight: 700;
+  }
+  h1 .grad {
+    background: linear-gradient(100deg, #fff 10%, #c4b5fd 45%, #f9a8d4 75%, #67e8f9 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero p {
+    margin: 0;
+    max-width: 620px;
+    color: var(--muted);
+    font-size: 16px;
+    line-height: 1.6;
+  }
+  .player {
+    margin-top: 42px;
+    padding: 26px 28px;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--panel);
+    backdrop-filter: blur(22px);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .42);
+  }
+  .player-top {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .art {
+    width: 82px; height: 82px;
+    flex: 0 0 auto;
+    border-radius: 20px;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(80% 80% at 22% 18%, rgba(255, 255, 255, .6), transparent 26%),
+      conic-gradient(from 210deg, #8b5cf6, #22d3ee, #f472b6, #8b5cf6);
+    box-shadow: 0 14px 36px rgba(139, 92, 246, .35);
+  }
+  .art::after {
+    content: "";
+    position: absolute;
+    inset: 30%;
+    border-radius: 50%;
+    background: #0a0c17;
+    box-shadow: inset 0 0 0 6px rgba(255, 255, 255, .08);
+  }
+  .art.playing { animation: pulse 3.4s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); filter: saturate(1); }
+    50% { transform: scale(1.035); filter: saturate(1.35); }
+  }
+  .track { min-width: 0; }
+  .track h2 { margin: 0 0 4px; font-size: 21px; letter-spacing: -0.01em; }
+  .track p { margin: 0; color: var(--muted); font-size: 13px; }
+  .track .tag {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 9px;
+    letter-spacing: .12em;
+    color: #d5c9ff;
+    background: rgba(139, 92, 246, .15);
+    border: 1px solid rgba(139, 92, 246, .25);
+  }
+  .controls { display: flex; align-items: center; gap: 16px; margin-top: 24px; }
+  button.play {
+    width: 56px; height: 56px;
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    color: #0a0c17;
+    background: linear-gradient(135deg, #fff, #d8d2ff);
+    box-shadow: 0 12px 30px rgba(139, 92, 246, .38);
+    display: grid;
+    place-items: center;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  button.play:hover { transform: translateY(-1px) scale(1.03); box-shadow: 0 16px 34px rgba(139, 92, 246, .5); }
+  button.play svg { width: 22px; height: 22px; }
+  .timeline { flex: 1 1 auto; min-width: 120px; }
+  .time-row {
+    display: flex; justify-content: space-between;
+    color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+    margin-bottom: 7px;
+  }
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--violet) var(--fill, 0%), rgba(255, 255, 255, .12) var(--fill, 0%));
+    outline: none;
+    cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #fff;
+    border: 3px solid var(--violet);
+    box-shadow: 0 0 12px rgba(139, 92, 246, .65);
+  }
+  .hint { margin-top: 20px; color: #7f89ad; font-size: 11px; line-height: 1.6; }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-top: 18px;
+  }
+  .step {
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: rgba(12, 15, 29, .58);
+  }
+  .step .num {
+    font-size: 10px;
+    color: #c4b5fd;
+    letter-spacing: .16em;
+    margin-bottom: 10px;
+  }
+  .step h3 { margin: 0 0 6px; font-size: 13px; }
+  .step p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 28px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12px;
+    border-bottom: 1px solid transparent;
+    padding-bottom: 2px;
+  }
+  .back:hover { color: #fff; border-color: rgba(255, 255, 255, .3); }
+  @media (max-width: 720px) {
+    main { width: calc(100% - 32px); padding-top: 28px; }
+    .hero { margin-top: 40px; }
+    .steps { grid-template-columns: 1fr; }
+    .player { padding: 20px; }
+    .art { width: 64px; height: 64px; }
+  }
+</style>
+</head>
+<body>
+<div class="aurora"></div>
+<div class="grain"></div>
+<main>
+  <div class="brand"><span class="dot"></span> Яндекс Музыка · Python Edition <span class="badge">Demo</span></div>
+
+  <section class="hero">
+    <h1><span class="grad">Проверьте звук<br>в действии</span></h1>
+    <p>Этот трек сгенерирован специально для демонстрации. Он играет локально, без аккаунта и интернета — идеально для проверки настоящего эквалайзера и живого спектра.</p>
+  </section>
+
+  <section class="player">
+    <div class="player-top">
+      <div class="art" id="art"></div>
+      <div class="track">
+        <h2>Aurora Sketch</h2>
+        <p>Yandex Music Python · локальная демозапись</p>
+        <span class="tag">AMBIENT SYNTH · 26 СЕК</span>
+      </div>
+    </div>
+    <div class="controls">
+      <button class="play" id="play" aria-label="Играть">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>
+      </button>
+      <div class="timeline">
+        <div class="time-row"><span id="current">0:00</span><span id="total">0:26</span></div>
+        <input id="seek" type="range" min="0" max="2600" value="0" step="10" aria-label="Позиция трека">
+      </div>
+    </div>
+    <div class="hint">Включите <b>ЭКВАЛАЙЗЕР</b> в левой панели приложения и двигайте ползунки — звук изменится по-настоящему. Визуализатор в панели плеера покажет живой спектр этого трека.</div>
+  </section>
+
+  <section class="steps">
+    <div class="step">
+      <div class="num">ШАГ 01</div>
+      <h3>Запустите трек</h3>
+      <p>Нажмите кнопку воспроизведения выше. Звук обрабатывается внутри приложения.</p>
+    </div>
+    <div class="step">
+      <div class="num">ШАГ 02</div>
+      <h3>Включите EQ</h3>
+      <p>Перейдите на вкладку «Эквалайзер» в панели слева и включите обработку.</p>
+    </div>
+    <div class="step">
+      <div class="num">ШАГ 03</div>
+      <h3>Настройте звук</h3>
+      <p>Выберите пресет или настройте полосы вручную. Спектр покажет реальные частоты.</p>
+    </div>
+  </section>
+
+  <a class="back" href="https://music.yandex.ru/">← Вернуться в Яндекс Музыку</a>
+</main>
+<audio id="audio" src="/demo.wav" preload="auto"></audio>
+<script>
+  (function () {
+    window.__ymDemo = true;
+    var audio = document.getElementById('audio');
+    var play = document.getElementById('play');
+    var art = document.getElementById('art');
+    var seek = document.getElementById('seek');
+    var current = document.getElementById('current');
+    var total = document.getElementById('total');
+    var seeking = false;
+
+    if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: 'Aurora Sketch',
+          artist: 'Yandex Music Python · Demo',
+          album: 'Локальная демозапись'
+        });
+      } catch (e) { /* ignore */ }
+    }
+
+    function icon(playing) {
+      return playing
+        ? '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>';
+    }
+    function fmt(seconds) {
+      if (!isFinite(seconds) || seconds < 0) seconds = 0;
+      var m = Math.floor(seconds / 60);
+      var s = Math.floor(seconds % 60);
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+    function paint() {
+      var duration = isFinite(audio.duration) ? audio.duration : 0;
+      if (!seeking && duration > 0) {
+        seek.value = String(Math.round(audio.currentTime * 100));
+        seek.style.setProperty('--fill', (audio.currentTime / duration * 100) + '%');
+      }
+      current.textContent = fmt(audio.currentTime);
+      total.textContent = fmt(duration || 26);
+      var playing = !audio.paused && !audio.ended;
+      play.innerHTML = icon(playing);
+      play.setAttribute('aria-label', playing ? 'Пауза' : 'Играть');
+      art.classList.toggle('playing', playing);
+    }
+    play.addEventListener('click', function () {
+      if (audio.paused) {
+        audio.play().catch(function () {});
+      } else {
+        audio.pause();
+      }
+    });
+    seek.addEventListener('input', function () {
+      seeking = true;
+      var duration = isFinite(audio.duration) ? audio.duration : 0;
+      if (duration > 0) {
+        current.textContent = fmt(seek.value / 100);
+        seek.style.setProperty('--fill', (seek.value / (duration * 100) * 100) + '%');
+      }
+    });
+    seek.addEventListener('change', function () {
+      audio.currentTime = Number(seek.value) / 100;
+      seeking = false;
+      paint();
+    });
+    audio.addEventListener('timeupdate', paint);
+    audio.addEventListener('play', paint);
+    audio.addEventListener('pause', paint);
+    audio.addEventListener('ended', paint);
+    audio.addEventListener('loadedmetadata', paint);
+    audio.addEventListener('durationchange', paint);
+    if (audio.readyState >= 1) {
+      paint();
+    }
+    document.addEventListener('keydown', function (event) {
+      if (event.code === 'Space' && event.target === document.body) {
+        event.preventDefault();
+        play.click();
+      }
+    });
+  })();
+</script>
+</body>
+</html>
