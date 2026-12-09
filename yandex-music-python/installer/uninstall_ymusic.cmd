@@ -15,7 +15,8 @@ setlocal EnableExtensions
 chcp 65001 >nul 2>nul
 
 if not defined LOCALAPPDATA set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"
-set "TARGET=%LOCALAPPDATA%\YandexMusicPython"
+set "DATA=%LOCALAPPDATA%\YandexMusicPython"
+set "TARGET=%DATA%"
 set "PURGE=0"
 set "DO_PAUSE=1"
 
@@ -34,6 +35,8 @@ goto parse_args
 
 for %%I in ("%TARGET%") do set "TARGET=%%~fI"
 if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
+for %%I in ("%DATA%") do set "DATA=%%~fI"
+if "%DATA:~-1%"=="\" set "DATA=%DATA:~0,-1%"
 
 rem Never remove a drive root or a whole user profile.
 if "%TARGET:~1,2%"==":\" if "%TARGET:~3%"=="" goto unsafe
@@ -44,6 +47,7 @@ echo.
 echo  YANDEX MUSIC PYTHON - uninstall
 echo  -------------------------------
 echo  Folder: %TARGET%
+if /i not "%TARGET%"=="%DATA%" echo  Data  : %DATA%
 echo.
 
 if not exist "%TARGET%" (
@@ -74,7 +78,7 @@ if "%PURGE%"=="1" goto purge
 echo.
 echo  Done. The program files and PATH entry were removed.
 echo  Settings, account cookies and cache are kept in:
-echo    %TARGET%
+echo    %DATA%
 echo.
 echo  To remove them too, run:
 echo    "%TARGET%\uninstall_ymusic.cmd" --purge
@@ -84,15 +88,21 @@ exit /b 0
 
 :purge
 echo.
-echo  Removing settings, account cookies and cache...
-rem Delete the folder from a separate process after this cmd exits.
+if /i "%TARGET%"=="%DATA%" (
+    echo  Removing settings, account cookies and cache...
+) else (
+    echo  Removing program files, settings, account cookies and cache...
+)
+rem Delete the folders from a separate process after this cmd exits.
 rem A running .cmd file cannot reliably remove its own folder.
 set "YMUSIC_PURGE_TARGET=%TARGET%"
-start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:YMUSIC_PURGE_TARGET -Recurse -Force -ErrorAction SilentlyContinue"
+set "YMUSIC_PURGE_DATA=%DATA%"
+start "" /min powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:YMUSIC_PURGE_TARGET -Recurse -Force -ErrorAction SilentlyContinue; if ($env:YMUSIC_PURGE_DATA -ne $env:YMUSIC_PURGE_TARGET) { Remove-Item -LiteralPath $env:YMUSIC_PURGE_DATA -Recurse -Force -ErrorAction SilentlyContinue }"
 
 echo.
 echo  Done. The program and all local data will be removed.
-echo    %TARGET%
+echo    Program: %TARGET%
+if /i not "%TARGET%"=="%DATA%" echo    Data:    %DATA%
 echo.
 if "%DO_PAUSE%"=="1" pause
 exit /b 0
