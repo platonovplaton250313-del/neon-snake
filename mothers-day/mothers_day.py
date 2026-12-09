@@ -1,2247 +1,695 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+"""Открытка «С Днём Матери!» — анимированная визитка на pygame.
+
+Всё рисуется кодом: акварельный фон, объёмное сердце, золотая рамка,
+салют из сердечек. Внешние изображения не требуются.
 """
-«С Днём Матери!» — тёплая анимированная открытка на pygame.
-
-Управление:
-    ПРОБЕЛ / клик  — салют из сердечек
-    S              — сохранить открытку в PNG
-    F11            — полный экран
-    Esc            — выход
-
-Запуск:  python mothers_day.py
-"""
-
 from __future__ import annotations
 
 import argparse
 import math
 import os
 import random
-from dataclasses import dataclass
-from functools import lru_cache
+import sys
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-
 import pygame
 
 # ----------------------------------------------------------------------------
-# Общие настройки
+# Константы
 # ----------------------------------------------------------------------------
+WIDTH, HEIGHT = 1600, 1120
+FPS = 120
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "assets" / "fonts"
-WIDTH, HEIGHT = 1600, 1120      # внутреннее разрешение — как у печатной открытки
-FPS = 120
-HEART_ASPECT = 1.106376          # ширина / высота сердца из формулы
-HEART_CY = 652                   # центр большого сердца
-HEART_BASE_HEIGHT = 430
-MAT_COLOR = (68, 28, 41)         # «паспарту» вокруг открытки в полный экран
 POSTCARD_NAME = "mothers_day_otkrytka.png"
 
-# Палитра: слоновая кость, пудровая роза и тёплое золото
-BG_TOP = (255, 250, 244)
-BG_BOTTOM = (247, 203, 209)
-TITLE_TOP = (192, 92, 112)
-TITLE_BOTTOM = (108, 30, 51)
-TITLE_SHADOW = (121, 47, 67)
-TITLE_SHADOW_LIGHT = (255, 244, 236)
-TEXT_DARK = (112, 46, 63)
-TEXT_SOFT = (146, 86, 101)
-GOLD = (191, 150, 92)
-GOLD_LIGHT = (232, 200, 138)
-GOLD_DEEP = (146, 104, 52)
-ROSE = (176, 68, 92)
-ROSE_DEEP = (116, 32, 53)
-BIG_TOP = (250, 116, 140)
-BIG_BOTTOM = (164, 26, 56)
-HEART_COLORS = [
-    (240, 111, 142),
-    (247, 157, 178),
-    (255, 190, 202),
-    (236, 139, 160),
-    (246, 170, 148),
-]
-SPARK_COLORS = [
-    (255, 251, 238),
-    (255, 228, 187),
-    (255, 215, 226),
-    (247, 201, 132),
-]
-PETAL_COLORS = [
-    (255, 222, 214),
-    (250, 188, 202),
-    (243, 168, 189),
-    (255, 233, 220),
-]
-WASH_COLORS = [
-    (255, 226, 214),
-    (252, 210, 218),
-    (255, 238, 222),
-    (244, 198, 209),
-    (247, 219, 206),
-]
-LEAF_COLORS = [(126, 144, 105), (108, 128, 90), (154, 164, 128)]
-
+HEART_CY = 650
+HEART_H = 452
+HEART_ASPECT = 1.05
+HEART_TOP = (245, 138, 152)
+HEART_BOTTOM = (166, 34, 62)
+GOLD = (186, 144, 82)
+GOLD_LIGHT = (226, 190, 122)
 
 # ----------------------------------------------------------------------------
-# Вспомогательные функции
+# Утилиты
 # ----------------------------------------------------------------------------
-def clamp(value: float, low: float, high: float) -> float:
-    return max(low, min(high, value))
 
 
-def lerp_color(c1, c2, k: float):
-    return tuple(int(round(a + (b - a) * k)) for a, b in zip(c1, c2))
+def clamp(value: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, value))
 
 
-def sample_stops(stops, k: float):
-    """Цвет по набору опорных точек (позиция, цвет)."""
-    k = clamp(k, 0.0, 1.0)
-    for i in range(len(stops) - 1):
-        p0, c0 = stops[i]
-        p1, c1 = stops[i + 1]
-        if p0 <= k <= p1:
-            t = (k - p0) / max(1e-6, p1 - p0)
-            return lerp_color(c0, c1, t)
-    return stops[-1][1]
-
-
-def gradient_surface(size, top, bottom, alpha: int = 255) -> pygame.Surface:
-    """Вертикальный градиент."""
-    w, h = max(1, int(size[0])), max(1, int(size[1]))
-    surf = pygame.Surface((w, h), pygame.SRCALPHA)
-    if h == 1:
-        surf.fill((*top, alpha))
-        return surf
-    for y in range(h):
-        color = lerp_color(top, bottom, y / (h - 1))
-        pygame.draw.line(surf, (*color, alpha), (0, y), (w, y))
-    return surf
-
-
-def diagonal_gradient_surface(size, light, deep, alpha: int = 255) -> pygame.Surface:
-    """Мягкий градиент по диагонали: свет сверху-слева, тень снизу-справа."""
-    w, h = max(1, int(size[0])), max(1, int(size[1]))
-    tw = max(8, min(128, w))
-    th = max(8, min(128, h))
-    small = pygame.Surface((tw, th), pygame.SRCALPHA)
-    for y in range(th):
-        fy = y / (th - 1)
-        for x in range(tw):
-            fx = x / (tw - 1)
-            k = clamp(0.28 * fx + 0.72 * fy, 0.0, 1.0)
-            small.set_at((x, y), (*lerp_color(light, deep, k), alpha))
-    return pygame.transform.smoothscale(small, (w, h))
-
-
-def multiply_alpha(surf: pygame.Surface, factor: float) -> pygame.Surface:
-    """Аккуратно умножает альфу поверхности (не трогая RGB)."""
-    factor = clamp(factor, 0.0, 1.0)
-    if factor >= 0.999:
-        return surf
-    result = surf.copy()
-    layer = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
-    layer.fill((255, 255, 255, int(255 * factor)))
-    result.blit(layer, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    return result
-
-
-def blur_colored(layer: pygame.Surface, color, radius: float) -> pygame.Surface:
-    """Размывает слой, сохраняя цвет в прозрачных пикселях (без серой каймы)."""
-    canvas = pygame.Surface(layer.get_size(), pygame.SRCALPHA)
-    canvas.fill((*color, 0))
-    canvas.blit(layer, (0, 0))
-    return soft_blur(canvas, radius)
-
-
-def render_tracked(
-    text: str,
-    font: pygame.font.Font,
-    color,
-    tracking: int = 6,
-    alpha: int = 255,
-) -> pygame.Surface:
-    """Текст с разрядкой между буквами — для золотой надписи-кикера."""
-    space_w = font.size(" ")[0]
-    glyphs = [font.render(ch, True, color) for ch in text]
-    width = sum(g.get_width() if ch != " " else space_w
-                for g, ch in zip(glyphs, text)) + tracking * max(0, len(text) - 1)
-    height = font.get_height()
-    surf = pygame.Surface((max(1, width), max(1, height)), pygame.SRCALPHA)
-    x = 0
-    for g, ch in zip(glyphs, text):
-        if ch == " ":
-            x += space_w
-        else:
-            surf.blit(g, (x, 0))
-            x += g.get_width()
-        x += tracking
-    if alpha < 255:
-        surf = multiply_alpha(surf, alpha / 255)
-    return surf
-
-
-def soft_blur(surf: pygame.Surface, radius: float) -> pygame.Surface:
-    radius = max(0, int(round(radius)))
-    if radius <= 0:
-        return surf
-    w, h = surf.get_size()
-    # Большие поверхности размываем быстрым box blur (два прохода мягче).
-    box_blur = getattr(pygame.transform, "box_blur", None)
-    if box_blur is not None and w * h >= 150_000:
-        r1 = max(1, int(radius * 0.62))
-        r2 = max(1, radius - r1)
-        out = box_blur(surf, r1)
-        return box_blur(out, r2)
-    blur = getattr(pygame.transform, "gaussian_blur", None)
-    if blur is not None:
-        return blur(surf, radius)
-    if box_blur is not None:
-        return box_blur(surf, radius)
-    # Запасной вариант для классического pygame.
-    factor = max(2, radius)
-    small = pygame.transform.smoothscale(
-        surf, (max(1, w // factor), max(1, h // factor))
-    )
-    return pygame.transform.smoothscale(small, (w, h))
-
-
-def radial_sprite(radius: int, color, max_alpha: int) -> pygame.Surface:
-    """Мягкий круглый свет с плавной альфой."""
-    radius = max(2, int(radius))
-    small = max(4, radius // 3)
-    s = pygame.Surface((small * 2, small * 2), pygame.SRCALPHA)
-    for r in range(small, 0, -1):
-        k = r / small
-        a = int(max_alpha * (1.0 - k) ** 1.8)
-        if a:
-            pygame.draw.circle(s, (*color, a), (small, small), r, 1)
-    pygame.draw.circle(s, (*color, max_alpha), (small, small), 1)
-    return pygame.transform.smoothscale(s, (radius * 2, radius * 2))
-
-
-FONT_FILES = {
-    "display": "PlayfairDisplay-Regular.ttf",
-    "display_semibold": "PlayfairDisplay-SemiBold.ttf",
-    "display_bold": "PlayfairDisplay-Bold.ttf",
-    "body": "PT_Serif-Web-Regular.ttf",
-    "body_bold": "PT_Serif-Web-Bold.ttf",
-    "body_italic": "PT_Serif-Web-Italic.ttf",
-    "script": "MarckScript-Regular.ttf",
-}
-
-
-@lru_cache(maxsize=96)
-def load_font(kind: str, size: int) -> pygame.font.Font:
-    """Загружает шрифт из assets/fonts, иначе — системный запасной."""
-    path = FONT_DIR / FONT_FILES.get(kind, "")
-    if path.is_file():
-        try:
-            return pygame.font.Font(str(path), size)
-        except (OSError, pygame.error):
-            pass
-
-    fallback = {
-        "display": ("georgia", "constantia", "palatinolinotype", "timesnewroman"),
-        "display_semibold": ("georgia", "constantia", "palatinolinotype"),
-        "display_bold": ("georgia", "constantia", "palatinolinotype"),
-        "body": ("georgia", "constantia", "cambria", "timesnewroman"),
-        "body_bold": ("georgia", "constantia", "cambria"),
-        "body_italic": ("georgia", "constantia", "cambria"),
-        "script": ("gabriola", "segoescript", "segoeui"),
-    }.get(kind, ("georgia", "segoeui", "dejavuserif"))
-
-    bold = kind in ("display_bold", "body_bold")
-    italic = kind == "body_italic"
-    for name in fallback:
-        match = pygame.font.match_font(name, bold=bold, italic=italic)
-        if match:
-            try:
-                return pygame.font.Font(match, size)
-            except (OSError, pygame.error):
-                pass
-    font = pygame.font.Font(None, size)
-    font.set_bold(bold)
-    font.set_italic(italic)
-    return font
-
-
-def text_with_soft_shadow(
-    text: str,
-    font: pygame.font.Font,
-    color,
-    shadow_color=TITLE_SHADOW,
-    shadow_alpha: int = 80,
-    shadow_offset=(0, 4),
-    shadow_blur: float = 2.5,
-    alpha: int = 255,
-) -> pygame.Surface:
-    """Текст с мягкой тенью, возвращается поверхность с полями."""
-    main = font.render(text, True, color)
-    if alpha < 255:
-        main = multiply_alpha(main, alpha / 255)
-    w, h = main.get_size()
-    pad = max(6, int(shadow_blur * 3))
-    canvas = pygame.Surface((w + pad * 2, h + pad * 2), pygame.SRCALPHA)
-
-    shadow = font.render(text, True, shadow_color)
-    shadow = multiply_alpha(shadow, shadow_alpha / 255)
-    sh_canvas = pygame.Surface((w + pad * 2, h + pad * 2), pygame.SRCALPHA)
-    sh_canvas.blit(shadow, (pad, pad))
-    if shadow_blur:
-        sh_canvas = soft_blur(sh_canvas, shadow_blur)
-    canvas.blit(sh_canvas, shadow_offset)
-    canvas.blit(main, (pad, pad))
-    return canvas
-
-
-def gradient_text(
-    text: str,
-    font: pygame.font.Font,
-    top,
-    bottom,
-    shadow_color=TITLE_SHADOW,
-    shadow_alpha: int = 70,
-    shadow_offset=(0, 5),
-    shadow_blur: float = 4.0,
-    light_halo: bool = True,
-) -> pygame.Surface:
-    """Текст с вертикальным градиентом и мягким свечением/тенью."""
-    base = font.render(text, True, (255, 255, 255))
-    w, h = base.get_size()
-    mask = pygame.mask.from_surface(base)
-    mask_surf = mask.to_surface(
-        setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0)
-    )
-    grad = gradient_surface((w, h), top, bottom)
-    grad.blit(mask_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-
-    pad = max(10, int(shadow_blur * 3))
-    canvas = pygame.Surface((w + pad * 2, h + pad * 2), pygame.SRCALPHA)
-
-    if light_halo:
-        halo = font.render(text, True, TITLE_SHADOW_LIGHT)
-        halo = multiply_alpha(halo, 0.90)
-        halo_canvas = pygame.Surface(canvas.get_size(), pygame.SRCALPHA)
-        halo_canvas.blit(halo, (pad, pad + 2))
-        halo_canvas = soft_blur(halo_canvas, max(1.0, shadow_blur))
-        canvas.blit(halo_canvas, (0, 0))
-
-    shadow = font.render(text, True, shadow_color)
-    shadow = multiply_alpha(shadow, shadow_alpha / 255)
-    sh_canvas = pygame.Surface(canvas.get_size(), pygame.SRCALPHA)
-    sh_canvas.blit(shadow, (pad, pad))
-    if shadow_blur:
-        sh_canvas = soft_blur(sh_canvas, shadow_blur)
-    canvas.blit(sh_canvas, shadow_offset)
-    canvas.blit(grad, (pad, pad))
-    return canvas
+def mix(a, b, t: float):
+    t = clamp(t, 0.0, 1.0)
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
 def blit_center(target: pygame.Surface, surf: pygame.Surface, cx: float, cy: float) -> None:
-    target.blit(
-        surf,
-        (round(cx - surf.get_width() / 2), round(cy - surf.get_height() / 2)),
+    target.blit(surf, (round(cx - surf.get_width() / 2), round(cy - surf.get_height() / 2)))
+
+
+def blur(surf: pygame.Surface, radius: float) -> pygame.Surface:
+    radius = max(1, int(round(radius)))
+    return pygame.transform.gaussian_blur(surf, radius)
+
+
+def vertical_gradient(size, top, bottom) -> pygame.Surface:
+    w, h = size
+    surf = pygame.Surface((w, h))
+    for y in range(h):
+        pygame.draw.line(surf, mix(top, bottom, y / max(1, h - 1)), (0, y), (w, y))
+    return surf
+
+
+def load_font(name: str, size: int) -> pygame.font.Font:
+    path = FONT_DIR / name
+    if path.is_file():
+        try:
+            return pygame.font.Font(str(path), size)
+        except pygame.error:
+            pass
+    return pygame.font.SysFont("georgia, constantia, cambria, serif", size)
+
+
+def text_with_shadow(text: str, font, color, shadow=(104, 40, 58), alpha=80,
+                     offset=(0, 3), blur_radius=2.0) -> pygame.Surface:
+    label = font.render(text, True, color)
+    pad = max(4, int(blur_radius * 3))
+    canvas = pygame.Surface(
+        (label.get_width() + pad * 2, label.get_height() + pad * 2), pygame.SRCALPHA
     )
+    shadow_surf = font.render(text, True, shadow)
+    shadow_surf.set_alpha(alpha)
+    canvas.blit(shadow_surf, (pad, pad))
+    if blur_radius:
+        canvas = blur(canvas, blur_radius)
+    canvas.blit(label, (pad + offset[0], pad + offset[1]))
+    return canvas
 
 
-def heartbeat(t: float) -> float:
-    """Двойной удар сердца, значение 0..1."""
-    phase = (t * 0.92) % 1.0
-    first = math.exp(-(((phase - 0.10) / 0.050) ** 2))
-    second = 0.62 * math.exp(-(((phase - 0.27) / 0.062) ** 2))
-    return clamp(first + second, 0.0, 1.0)
+def gradient_text(text: str, font, top, bottom) -> pygame.Surface:
+    white = font.render(text, True, (255, 255, 255))
+    grad = pygame.Surface(white.get_size(), pygame.SRCALPHA)
+    grad.blit(vertical_gradient(white.get_size(), top, bottom), (0, 0))
+    grad.blit(white, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return grad
 
 
 # ----------------------------------------------------------------------------
-# Сердца и лепестки
+# Форма сердца: две аккуратные доли и естественный кончик
 # ----------------------------------------------------------------------------
-def heart_points(width: int, height: int, n: int = 180, inset: float = 0.0):
-    raw = []
-    for i in range(n):
-        t = math.tau * i / n
-        x = 16.0 * math.sin(t) ** 3
-        y = (
-            13.0 * math.cos(t)
-            - 5.0 * math.cos(2.0 * t)
-            - 2.0 * math.cos(3.0 * t)
-            - math.cos(4.0 * t)
-        )
-        raw.append((x, y))
 
-    xs = [p[0] for p in raw]
-    ys = [p[1] for p in raw]
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
-    span_x, span_y = max_x - min_x, max_y - min_y
-    scale = min(
-        (width - inset * 2.0) / span_x,
-        (height - inset * 2.0) / span_y,
+
+def _cubic(p0, p1, p2, p3, steps=36):
+    out = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        u = 1.0 - t
+        out.append((
+            u**3 * p0[0] + 3 * u*u*t * p1[0] + 3 * u*t*t * p2[0] + t**3 * p3[0],
+            u**3 * p0[1] + 3 * u*u*t * p1[1] + 3 * u*t*t * p2[1] + t**3 * p3[1],
+        ))
+    return out
+
+
+def heart_points(width: int, height: int, inset: float = 1.5):
+    """Симметричный силуэт в пикселях: правые доли + зеркало, кончик внизу."""
+    tip = (0.50, 0.985)
+    segments = (
+        ((0.74, 0.88), (1.00, 0.62), (0.985, 0.37)),
+        ((0.975, 0.17), (0.88, 0.025), (0.73, 0.045)),
+        ((0.63, 0.055), (0.55, 0.14), (0.50, 0.26)),
     )
-    content_w, content_h = span_x * scale, span_y * scale
-    ox = (width - content_w) / 2.0
-    oy = (height - content_h) / 2.0
-    return [
-        (
-            ox + (x - min_x) * scale,
-            oy + (max_y - y) * scale,  # экранная ось Y направлена вниз
-        )
-        for x, y in raw
-    ]
-
-
-# Нормализованный контур большого сердца: полные доли, собранный низ и
-# естественная точка вместо длинной иглы классической формулы.
-_BIG_HEART_NOTCH = (0.500, 0.235)
-_BIG_HEART_SEGMENTS = (
-    ((0.555, 0.100), (0.670, 0.020), (0.800, 0.030)),
-    ((0.940, 0.040), (1.000, 0.190), (0.995, 0.365)),
-    ((0.990, 0.610), (0.860, 0.790), (0.670, 0.880)),
-    ((0.590, 0.925), (0.535, 0.950), (0.515, 0.958)),
-)
-_BIG_HEART_TIP = ((0.505, 0.974), (0.500, 0.978))
-
-
-def big_heart_points(width: int, height: int, inset: float = 0.0):
-    """Гладкий симметричный силуэт большого сердца в пикселях."""
-    def cubic(p0, p1, p2, p3, steps=56):
-        out = []
-        for i in range(1, steps + 1):
-            t = i / steps
-            mt = 1.0 - t
-            out.append((
-                mt ** 3 * p0[0] + 3 * mt * mt * t * p1[0]
-                + 3 * mt * t * t * p2[0] + t ** 3 * p3[0],
-                mt ** 3 * p0[1] + 3 * mt * mt * t * p1[1]
-                + 3 * mt * t * t * p2[1] + t ** 3 * p3[1],
-            ))
-        return out
-
-    def quad(p0, p1, p2, steps=20):
-        out = []
-        for i in range(1, steps + 1):
-            t = i / steps
-            mt = 1.0 - t
-            out.append((
-                mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
-                mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
-            ))
-        return out
-
-    right = [_BIG_HEART_NOTCH]
-    for a, b, c in _BIG_HEART_SEGMENTS:
-        right += cubic(right[-1], a, b, c)
-    right += quad(right[-1], *_BIG_HEART_TIP)
+    right = [tip]
+    for c1, c2, end in segments:
+        right += _cubic(right[-1], c1, c2, end)
     norm = right + [(1.0 - x, y) for x, y in reversed(right[:-1])]
 
     xs = [p[0] for p in norm]
     ys = [p[1] for p in norm]
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
-    span_x, span_y = max_x - min_x, max_y - min_y
-    scale = min(
-        (width - inset * 2.0) / span_x,
-        (height - inset * 2.0) / span_y,
-    )
-    content_w, content_h = span_x * scale, span_y * scale
-    ox = (width - content_w) / 2.0
-    oy = (height - content_h) / 2.0
-    return [
-        (ox + (x - min_x) * scale, oy + (y - min_y) * scale) for x, y in norm
-    ]
+    span_x = max(xs) - min(xs)
+    span_y = max(ys) - min(ys)
+    scale = min((width - 2 * inset) / span_x, (height - 2 * inset) / span_y)
+    ox = (width - span_x * scale) / 2
+    oy = (height - span_y * scale) / 2
+    return [(round(ox + (x - min(xs)) * scale, 1), round(oy + (y - min(ys)) * scale, 1))
+            for x, y in norm]
 
 
-def heart_fill_surface(width: int, height: int, top, bottom) -> pygame.Surface:
-    """Бархатистый объём: свет сверху-слева, глубокий тон снизу-справа."""
-    tw = th = 200
-    small = pygame.Surface((tw, th), pygame.SRCALPHA)
-    light = lerp_color(top, (255, 244, 236), 0.28)
-    deep = bottom
-    darkest = lerp_color(bottom, (110, 14, 40), 0.45)
-    for y in range(th):
-        fy = y / (th - 1)
-        for x in range(tw):
-            fx = x / (tw - 1)
-            k = clamp(0.34 * fx + 0.66 * fy, 0.0, 1.0)
-            if k < 0.46:
-                col = lerp_color(light, top, (k / 0.46) ** 0.82)
-            elif k < 0.82:
-                col = lerp_color(top, deep, ((k - 0.46) / 0.36) ** 1.05)
-            else:
-                col = lerp_color(deep, darkest, (k - 0.82) / 0.18)
-            # широкий тёплый блик на верхней левой доле
-            glow = math.exp(
-                -(((fx - 0.28) ** 2) / 0.050 + ((fy - 0.22) ** 2) / 0.038)
-            )
-            col = lerp_color(col, (255, 212, 206), 0.22 * glow)
-            # отсвет снизу-справа, чтобы тень не была «грязной»
-            bounce = math.exp(
-                -(((fx - 0.74) ** 2) / 0.045 + ((fy - 0.84) ** 2) / 0.035)
-            )
-            col = lerp_color(col, (240, 110, 116), 0.13 * bounce)
-            small.set_at((x, y), (*col, 255))
-    return pygame.transform.smoothscale(small, (width, height))
+def heart_mask(width: int, height: int) -> pygame.Surface:
+    ss = 2
+    hi = pygame.Surface((width * ss, height * ss), pygame.SRCALPHA)
+    hi.fill((255, 255, 255, 0))
+    pygame.draw.polygon(hi, (255, 255, 255, 255), heart_points(width * ss, height * ss, 4.5))
+    return pygame.transform.smoothscale(hi, (width, height))
 
 
-def shifted_band(mask_surf: pygame.Surface, dx: int, dy: int) -> pygame.Surface:
-    """Полоса у края маски: остаток после сдвига копии."""
-    w, h = mask_surf.get_size()
-    shifted = pygame.Surface((w, h), pygame.SRCALPHA)
-    shifted.blit(mask_surf, (dx, dy))
-    band = pygame.Surface((w, h), pygame.SRCALPHA)
-    band.blit(mask_surf, (0, 0))
-    band.blit(shifted, (0, 0), special_flags=pygame.BLEND_RGBA_SUB)
-    return band
+def make_heart(height: int, top=HEART_TOP, bottom=HEART_BOTTOM) -> pygame.Surface:
+    """Объёмное акварельное сердце: градиент, свет, тень и золотой контур."""
+    height = max(10, int(height))
+    width = max(12, round(height * HEART_ASPECT))
+    mask = heart_mask(width, height)
 
+    out = pygame.Surface((width, height), pygame.SRCALPHA)
+    out.blit(vertical_gradient((width, height), top, bottom), (0, 0))
 
-def colorize_mask(mask_surf: pygame.Surface, color) -> pygame.Surface:
-    out = pygame.Surface(mask_surf.get_size(), pygame.SRCALPHA)
-    out.fill((*color, 255))
-    band = mask_surf.copy()
-    white = pygame.Surface(band.get_size(), pygame.SRCALPHA)
-    white.fill((255, 255, 255, 255))
-    # BLEND_SUB обнуляет RGB полосы — возвращаем белый, сохраняя альфу.
-    band.blit(white, (0, 0), special_flags=pygame.BLEND_RGB_MAX)
-    out.blit(band, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    # размытые слои считаем в низком разрешении — это намного быстрее
+    def soft_shape(rect, color, radius):
+        sw, sh = max(20, width // 3), max(20, height // 3)
+        layer = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        small_rect = pygame.Rect(round(rect.x / 3), round(rect.y / 3),
+                                 max(2, round(rect.width / 3)),
+                                 max(2, round(rect.height / 3)))
+        pygame.draw.ellipse(layer, color, small_rect)
+        layer = blur(layer, radius / 3)
+        return pygame.transform.smoothscale(layer, (width, height))
+
+    # мягкий свет на верхней левой доле
+    rect = pygame.Rect(round(width * 0.04), 0,
+                       round(width * 0.52), round(height * 0.46))
+    out.blit(soft_shape(rect, (255, 226, 208, 125), width * 0.075), (0, 0))
+
+    # глубокий тон по нижней правой стороне
+    rect = pygame.Rect(round(width * 0.40), round(height * 0.44),
+                       round(width * 0.62), round(height * 0.58))
+    out.blit(soft_shape(rect, (112, 18, 46, 105), width * 0.09), (0, 0))
+
+    # небольшой блик
+    rect = pygame.Rect(round(width * 0.18), round(height * 0.10),
+                       round(width * 0.24), round(height * 0.17))
+    out.blit(soft_shape(rect, (255, 246, 235, 95), width * 0.045), (0, 0))
+
+    # бумажное зерно
+    grain = pygame.Surface((max(24, width // 4), max(24, height // 4)))
+    rng = random.Random(19)
+    for y in range(grain.get_height()):
+        for x in range(grain.get_width()):
+            v = rng.randint(246, 255)
+            grain.set_at((x, y), (v, v, v))
+    out.blit(pygame.transform.smoothscale(grain, (width, height)), (0, 0),
+             special_flags=pygame.BLEND_RGB_MULT)
+
+    out.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+
+    contour = pygame.Surface((width, height), pygame.SRCALPHA)
+    pygame.draw.lines(contour, (*GOLD_LIGHT, 155), True,
+                      heart_points(width, height, 2.2), 2)
+    out.blit(contour, (0, 0))
     return out
 
 
-def add_gloss(fill: pygame.Surface, hi_w: int, hi_h: int, strength: float = 1.0) -> None:
-    """Лаковый блик: широкая полоса по верхней левой доле и горячая точка."""
-    gw, gh = max(36, hi_w // 5), max(36, hi_h // 5)
-    layer = pygame.Surface((gw, gh), pygame.SRCALPHA)
-
-    def sheen(cx, cy, ew, eh, alpha, radius, angle):
-        pad = radius * 3 + 6
-        sw = max(8, int(ew + pad * 2))
-        sh = max(8, int(eh + pad * 2))
-        surf = pygame.Surface((sw, sh), pygame.SRCALPHA)
-        rect = pygame.Rect(pad, pad, max(3, int(ew)), max(3, int(eh)))
-        pygame.draw.ellipse(
-            surf, (255, 253, 248, clamp(int(alpha * strength), 0, 255)), rect
-        )
-        surf = soft_blur(surf, radius)
-        surf = pygame.transform.rotate(surf, angle)
-        layer.blit(surf, surf.get_rect(center=(int(cx), int(cy))))
-
-    # большой мягкий отсвет, повторяющий наклон верхней доли
-    sheen(gw * 0.32, gh * 0.255, gw * 0.36, gh * 0.120, 28, 7, -22)
-    # узкая яркая полоса внутри
-    sheen(gw * 0.290, gh * 0.222, gw * 0.25, gh * 0.048, 58, 4, -22)
-    # слабый отсвет на правой доле
-    sheen(gw * 0.685, gh * 0.300, gw * 0.13, gh * 0.035, 20, 4, -22)
-    fill.blit(
-        pygame.transform.smoothscale(layer, (hi_w, hi_h)),
-        (0, 0),
-    )
-
-
-def draw_sparkle(
-    surf: pygame.Surface, x: int, y: int, radius: int, alpha: int = 150
-) -> None:
-    """Тонкая четырёхлучевая звёздочка-блик."""
-    overlay = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
-    for rr, aa in (
-        (radius, int(alpha * 0.40)),
-        (max(2, int(radius * 0.60)), int(alpha * 0.72)),
-        (1, alpha),
-    ):
-        pygame.draw.line(overlay, (255, 255, 255, aa), (x - rr, y), (x + rr, y), 1)
-        pygame.draw.line(overlay, (255, 255, 255, aa), (x, y - rr), (x, y + rr), 1)
-    pygame.draw.circle(overlay, (255, 255, 255, min(255, alpha + 60)), (x, y), 1)
-    surf.blit(overlay, (0, 0))
-
-
-def heart_3d_surface(width: int, height: int, top, bottom) -> pygame.Surface:
-    """Объёмное сердце: поле высот из силуэта, мягкий свет и бархатистый блик."""
-    lw = 300
-    lh = max(60, round(lw / HEART_ASPECT))
-    shape = pygame.Surface((lw, lh), pygame.SRCALPHA)
-    pts = heart_points(lw, lh, n=240, inset=1.0)
-    pygame.draw.polygon(shape, (255, 255, 255, 255), pts)
-
-    blurred = soft_blur(shape.copy(), 26)
-    field = [[0.0] * lw for _ in range(lh)]
-    for y in range(lh):
-        row = field[y]
-        for x in range(lw):
-            a = blurred.get_at((x, y))[3] / 255.0
-            row[x] = clamp((a - 0.5) * 2.0, 0.0, 1.0) ** 0.55
-
-    for _ in range(2):
-        nxt = [[0.0] * lw for _ in range(lh)]
-        for y in range(lh):
-            row = field[y]
-            up = field[y - 1] if y else row
-            dn = field[y + 1] if y + 1 < lh else row
-            dest = nxt[y]
-            for x in range(lw):
-                xm = x - 1 if x else x
-                xp = x + 1 if x + 1 < lw else x
-                dest[x] = (
-                    up[xm] + up[x] + up[xp]
-                    + row[xm] + row[x] + row[xp]
-                    + dn[xm] + dn[x] + dn[xp]
-                ) / 9.0
-        field = nxt
-
-    light = (-0.66, -0.42, 0.60)
-    ln = math.sqrt(sum(c * c for c in light))
-    lx, ly, lz = (c / ln for c in light)
-    hx, hy, hz = lx, ly, lz + 1.0
-    hn = math.sqrt(hx * hx + hy * hy + hz * hz)
-    hx, hy, hz = hx / hn, hy / hn, hz / hn
-
-    warm = (255, 236, 226)
-    out = pygame.Surface((lw, lh), pygame.SRCALPHA)
-    strength = 5.0
-
-    for y in range(lh):
-        fy = y / (lh - 1)
-        base_y = lerp_color(top, bottom, clamp(fy ** 1.10, 0.0, 1.0))
-        row = field[y]
-        up = field[y - 1] if y else row
-        dn = field[y + 1] if y + 1 < lh else row
-        for x in range(lw):
-            fx = x / (lw - 1)
-            base = lerp_color(base_y, warm, 0.14 * (1.0 - fx) * (1.0 - fy))
-            xm = x - 1 if x else x
-            xp = x + 1 if x + 1 < lw else x
-            dx = (row[xp] - row[xm]) * 0.5 * strength
-            dy = (dn[x] - up[x]) * 0.5 * strength
-            nx, ny, nz = -dx, -dy, 1.0
-            nn = math.sqrt(nx * nx + ny * ny + nz * nz)
-            nx, ny, nz = nx / nn, ny / nn, nz / nn
-            diff = max(0.0, nx * lx + ny * ly + nz * lz)
-            shade = 0.47 + 0.55 * diff
-            col = tuple(min(255, int(c * shade)) for c in base)
-            spec = max(0.0, nx * hx + ny * hy + nz * hz) ** 16
-            spec *= clamp((row[x] - 0.08) / 0.30, 0.0, 1.0)
-            if spec > 0.002:
-                amount = int(82 * spec)
-                col = (
-                    min(255, col[0] + amount),
-                    min(255, col[1] + int(amount * 0.96)),
-                    min(255, col[2] + int(amount * 0.90)),
-                )
-            # тёплый отсвет от бумаги снизу
-            bounce = (1.0 - nz) ** 2 * max(0.0, ny) * 62
-            if bounce > 1.0:
-                col = (
-                    min(255, col[0] + int(bounce)),
-                    min(255, col[1] + int(bounce * 0.42)),
-                    min(255, col[2] + int(bounce * 0.36)),
-                )
-            out.set_at((x, y), (*col, 255))
-
-    return pygame.transform.smoothscale(out, (width, height))
-
-
-def heart_satin_surface(width: int, height: int, top, bottom) -> pygame.Surface:
-    """Большое сердце: гладкий силуэт с естественной точкой, сатиновый свет."""
-    ss = 3
-    hi_w, hi_h = width * ss, height * ss
-    pts = big_heart_points(hi_w, hi_h, inset=1.4 * ss)
-    shape = pygame.Surface((hi_w, hi_h), pygame.SRCALPHA)
-    pygame.draw.polygon(shape, (255, 255, 255, 255), pts)
-    # сглаживаем стык долей и слегка округляем точку
-    softened = soft_blur(shape.copy(), max(2, round(width * ss * 0.004)))
-    shape = pygame.mask.from_surface(softened, 127).to_surface(
-        setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0)
-    )
-
-    res = min(620, max(360, round(width * 1.22)))
-    res_h = max(40, round(res * height / width))
-    small = pygame.transform.smoothscale(shape, (res, res_h))
-    blurred = soft_blur(small.copy(), max(4, round(res * 0.15)))
-    field = [[0.0] * res for _ in range(res_h)]
-    for y in range(res_h):
-        row = field[y]
-        for x in range(res):
-            a = blurred.get_at((x, y))[3] / 255.0
-            row[x] = clamp((a - 0.14) / 0.76, 0.0, 1.0) ** 0.72
-
-    # один проход 3x3 — убираем ступеньки smoothscale
-    nxt = [[0.0] * res for _ in range(res_h)]
-    for y in range(res_h):
-        row = field[y]
-        up = field[y - 1] if y else row
-        dn = field[y + 1] if y + 1 < res_h else row
-        dest = nxt[y]
-        for x in range(res):
-            xm = x - 1 if x else x
-            xp = x + 1 if x + 1 < res else x
-            dest[x] = (
-                up[xm] + 2 * up[x] + up[xp]
-                + 2 * row[xm] + 4 * row[x] + 2 * row[xp]
-                + dn[xm] + 2 * dn[x] + dn[xp]
-            ) / 16.0
-    field = nxt
-
-    lx, ly, lz = -0.60, -0.46, 0.66
-    ln = math.sqrt(lx * lx + ly * ly + lz * lz)
-    lx, ly, lz = lx / ln, ly / ln, lz / ln
-    hx, hy, hz = lx, ly, lz + 1.0
-    hn = math.sqrt(hx * hx + hy * hy + hz * hz)
-    hx, hy, hz = hx / hn, hy / hn, hz / hn
-
-    warm = (255, 236, 224)
-    out = pygame.Surface((res, res_h), pygame.SRCALPHA)
-
-    def noise(x: int, y: int) -> float:
-        value = (x * 374761393 + y * 668265263) & 0xFFFFFFFF
-        value = ((value ^ (value >> 13)) * 1274126177) & 0xFFFFFFFF
-        value = (value ^ (value >> 16)) & 1023
-        return value / 511.5 - 1.0
-
-    for y in range(res_h):
-        fy = y / (res_h - 1)
-        base_y = lerp_color(top, bottom, clamp(fy ** 1.04, 0.0, 1.0))
-        row = field[y]
-        up = field[y - 1] if y else row
-        dn = field[y + 1] if y + 1 < res_h else row
-        for x in range(res):
-            fx = x / (res - 1)
-            base = lerp_color(
-                base_y, warm, 0.11 * (1.0 - fx) * (1.0 - fy)
-            )
-            xm = x - 1 if x else x
-            xp = x + 1 if x + 1 < res else x
-            dx = (row[xp] - row[xm]) * 0.5 * 4.5
-            dy = (dn[x] - up[x]) * 0.5 * 4.5
-            nx, ny, nz = -dx, -dy, 1.0
-            nn = math.sqrt(nx * nx + ny * ny + nz * nz)
-            nx, ny, nz = nx / nn, ny / nn, nz / nn
-            diff = max(0.0, nx * lx + ny * ly + nz * lz)
-            shade = 0.40 + 0.65 * diff
-            col = tuple(min(255, int(c * shade)) for c in base)
-
-            ndoth = max(0.0, nx * hx + ny * hy + nz * hz)
-            spec = ndoth ** 11 * clamp((row[x] - 0.02) / 0.30, 0.0, 1.0)
-            spec2 = ndoth ** 30 * clamp((row[x] - 0.16) / 0.34, 0.0, 1.0)
-            amount = int(40 * spec + 18 * spec2)
-            if amount:
-                col = (
-                    min(255, col[0] + amount),
-                    min(255, col[1] + int(amount * 0.94)),
-                    min(255, col[2] + int(amount * 0.86)),
-                )
-
-            rim = (1.0 - nz) ** 3 * max(0.0, -(nx * 0.70 + ny * 0.70)) * 82
-            if rim > 1.0:
-                col = (
-                    min(255, col[0] + int(rim)),
-                    min(255, col[1] + int(rim * 0.58)),
-                    min(255, col[2] + int(rim * 0.44)),
-                )
-            bounce = (1.0 - nz) ** 2 * max(0.0, ny) * 36
-            if bounce > 1.0:
-                col = (
-                    min(255, col[0] + int(bounce)),
-                    min(255, col[1] + int(bounce * 0.28)),
-                    min(255, col[2] + int(bounce * 0.22)),
-                )
-
-            n = noise(x, y)
-            col = (
-                clamp(int(col[0] + n * 1.4), 0, 255),
-                clamp(int(col[1] + n * 1.4), 0, 255),
-                clamp(int(col[2] + n * 1.4), 0, 255),
-            )
-            out.set_at((x, y), (*col, 255))
-
-    cropped = pygame.Surface((hi_w, hi_h), pygame.SRCALPHA)
-    cropped.blit(pygame.transform.smoothscale(out, (hi_w, hi_h)), (0, 0))
-    cropped.blit(shape, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    clean_rgb = cropped.copy()
-    cropped.blit(clean_rgb, (0, 0), special_flags=pygame.BLEND_RGB_MAX)
-    return pygame.transform.smoothscale(cropped, (width, height))
-
-
-def painterly_heart_surface(width: int, height: int, top, bottom) -> pygame.Surface:
-    """Сатиновый объём + деликатная акварельная фактура + золотой контур."""
-    base = heart_satin_surface(width, height, top, bottom)
-    rng = random.Random(11)
-
-    tw, th = 220, max(40, round(220 * height / width))
-    tex = pygame.Surface((tw, th), pygame.SRCALPHA)
-    tex.fill((249, 249, 249, 255))
-    for _ in range(20):
-        cx = rng.uniform(0.05, 0.95) * tw
-        cy = rng.uniform(0.05, 0.95) * th
-        rx = rng.uniform(0.10, 0.30) * tw
-        ry = rx * rng.uniform(0.65, 1.35)
-        v = rng.randint(226, 255)
-        pygame.draw.ellipse(
-            tex, (v, v - 2, v - 4, rng.randint(16, 38)),
-            pygame.Rect(
-                round(cx - rx), round(cy - ry),
-                max(2, round(rx * 2)), max(2, round(ry * 2)),
-            ),
-        )
-    tex = soft_blur(tex, 7)
-    nw, nh = 72, max(24, round(72 * height / width))
-    noise = pygame.Surface((nw, nh), pygame.SRCALPHA)
-    for y in range(nh):
-        for x in range(nw):
-            v = rng.randint(240, 255)
-            noise.set_at((x, y), (v, v, v, 255))
-    tex.blit(
-        pygame.transform.smoothscale(noise, (tw, th)), (0, 0),
-        special_flags=pygame.BLEND_RGB_MULT,
-    )
-    tex = pygame.transform.smoothscale(tex, (width, height))
-    out = base.copy()
-    out.blit(tex, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
-
-    # цветные лессировки, обрезанные по силуэту
-    tint = pygame.Surface((tw, th), pygame.SRCALPHA)
-    for _ in range(14):
-        cx = rng.uniform(0.05, 0.95) * tw
-        cy = rng.uniform(0.05, 0.95) * th
-        rx = rng.uniform(0.10, 0.32) * tw
-        ry = rx * rng.uniform(0.6, 1.3)
-        col = rng.choice(((232, 148, 160), (255, 218, 198), (196, 70, 98)))
-        pygame.draw.ellipse(
-            tint, (*col, rng.randint(8, 20)),
-            pygame.Rect(
-                round(cx - rx), round(cy - ry),
-                max(2, round(rx * 2)), max(2, round(ry * 2)),
-            ),
-        )
-    tint = soft_blur(tint, 8)
-    tint = pygame.transform.smoothscale(tint, (width, height))
-    mask = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.polygon(
-        mask, (255, 255, 255, 255),
-        big_heart_points(width, height, inset=1.2),
-    )
-    mask = soft_blur(mask, 1)
-    tint.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    out.blit(tint, (0, 0))
-
-    gold = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.lines(
-        gold, (206, 164, 100, 170), True,
-        big_heart_points(width, height, inset=1.0), 2,
-    )
-    out.blit(gold, (0, 0))
-
-    # мягкий внутренний контур глубины: читается как объём, а не плоский мокрый пятно
-    inner = pygame.Surface((width, height), pygame.SRCALPHA)
-    inner.fill((118, 26, 44, 52))
-    mask2 = pygame.Surface((width, height), pygame.SRCALPHA)
-    pygame.draw.polygon(
-        mask2, (255, 255, 255, 255),
-        big_heart_points(width, height, inset=1.0),
-    )
-    mask2 = soft_blur(mask2, 2)
-    inner.blit(mask2, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    out.blit(inner, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    return out
-
-
-def make_heart(
-    height: int,
-    color,
-    bottom_color=None,
-    alpha: int = 255,
-    sheen: bool = False,
-    depth: bool = False,
-) -> pygame.Surface:
-    """Глянцевое объёмное сердце с кантом, внутренней тенью и бликами."""
-    height = max(6, int(round(height)))
-    width = max(6, int(round(height * HEART_ASPECT)))
-
-    top = tuple(color)
-    bottom = tuple(bottom_color) if bottom_color else top
-
-    if depth and height >= 160:
-        out = painterly_heart_surface(width, height, top, bottom)
-        if alpha < 255:
-            out = multiply_alpha(out, alpha / 255)
-        return out
-
-    ss = 2 if height >= 120 else (3 if height >= 34 else 4)
-    hi_w, hi_h = width * ss, height * ss
-    base = pygame.Surface((hi_w, hi_h), pygame.SRCALPHA)
-    n = 260 if hi_w > 420 else (120 if hi_w > 100 else 64)
-    pts = heart_points(hi_w, hi_h, n=n, inset=1.4 * ss)
-    pygame.draw.polygon(base, (255, 255, 255, 255), pts)
-    mask_surf = pygame.mask.from_surface(base).to_surface(
-        setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0)
-    )
-
-    if height >= 50:
-        fill = diagonal_gradient_surface((hi_w, hi_h), top, bottom)
-    else:
-        fill = gradient_surface((hi_w, hi_h), top, bottom)
-    if sheen:
-        add_gloss(fill, hi_w, hi_h, strength=0.9)
-
-    # Запоминаем цвет до обрезки: иначе прозрачные пиксели станут чёрными
-    # и smoothscale нарисует тёмную кайму вокруг сердца.
-    fill_rgb = fill.copy()
-    fill.blit(mask_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    fill.blit(fill_rgb, (0, 0), special_flags=pygame.BLEND_RGB_MAX)
-    out = pygame.transform.smoothscale(fill, (width, height))
-
-    if alpha < 255:
-        out = multiply_alpha(out, alpha / 255)
-    return out
-
-
-def make_heart_glow(
-    height: int,
-    color,
-    alpha: int = 150,
-    blur_radius: float = 30.0,
-) -> pygame.Surface:
-    """Мягкое свечение/тень по силуэту сердца (считается в низком разрешении)."""
-    final_w = round(height * HEART_ASPECT) + int(blur_radius * 4)
-    final_h = height + int(blur_radius * 4)
-    proxy_h = 220
-    k = proxy_h / max(1, height)
-    proxy_blur = max(2, int(blur_radius * k))
-    base_w = max(6, round(proxy_h * HEART_ASPECT))
-    base = pygame.Surface((base_w, proxy_h), pygame.SRCALPHA)
-    pygame.draw.polygon(
-        base,
-        (*color, 255),
-        big_heart_points(base_w, proxy_h, inset=1.4),
-    )
-    pad = proxy_blur * 2
-    canvas = pygame.Surface(
-        (base.get_width() + pad * 2, base.get_height() + pad * 2), pygame.SRCALPHA
-    )
-    canvas.fill((*color, 0))
-    canvas.blit(base, (pad, pad))
-    blurred = soft_blur(canvas, proxy_blur)
-
-    white = pygame.Surface(blurred.get_size(), pygame.SRCALPHA)
-    white.fill((255, 255, 255, 255))
-    blurred.blit(white, (0, 0), special_flags=pygame.BLEND_RGB_MAX)
-    out = pygame.Surface(blurred.get_size(), pygame.SRCALPHA)
-    out.fill((*color, 255))
-    out.blit(blurred, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    out = multiply_alpha(out, alpha / 255)
-    return pygame.transform.smoothscale(out, (final_w, final_h))
-
-
-class HeartArt:
-    def __init__(self):
-        self.cache: dict = {}
-        self.glow_cache: dict = {}
-
-    def get(
-        self,
-        height: int,
-        color,
-        bottom_color=None,
-        alpha: int = 255,
-        sheen: bool = False,
-        depth: bool = False,
-    ) -> pygame.Surface:
-        height = max(6, int(round(height)))
-        color = tuple(color)
-        bottom_color = tuple(bottom_color) if bottom_color else color
-        alpha = clamp(int(alpha), 0, 255)
-        key = (height, color, bottom_color, alpha, sheen, depth)
-        surf = self.cache.get(key)
-        if surf is None:
-            surf = make_heart(height, color, bottom_color, alpha, sheen, depth)
-            self.cache[key] = surf
-        return surf
-
-    def get_glow(
-        self,
-        height: int,
-        color,
-        alpha: int = 150,
-        blur_radius: float = 20.0,
-    ) -> pygame.Surface:
-        height = max(6, int(round(height)))
-        key = (height, tuple(color), int(alpha), round(float(blur_radius), 1))
-        surf = self.glow_cache.get(key)
-        if surf is None:
-            surf = make_heart_glow(height, color, alpha, blur_radius)
-            self.glow_cache[key] = surf
-        return surf
-
-
-def make_petal(size: int, color, alpha: int) -> pygame.Surface:
-    size = max(5, int(size))
-    ss = 4
-    w, h = size * ss, int(size * 0.66 * ss)
-    base = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.ellipse(base, (*color, alpha), (0, 0, w - 1, h - 1))
-    sheen = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.ellipse(
-        sheen,
-        (255, 255, 255, min(110, alpha // 2)),
-        (w * 0.16, h * 0.12, w * 0.46, h * 0.40),
-    )
-    base.blit(sheen, (0, 0))
-    return pygame.transform.smoothscale(base, (size, max(3, int(size * 0.66))))
-
-
-class PetalArt:
-    def __init__(self):
-        self.bases: dict = {}
-        self.rotated: dict = {}
-
-    def get(self, size: int, color, alpha: int, angle: float) -> pygame.Surface:
-        size = max(5, int(round(size)))
-        color = tuple(color)
-        alpha = clamp(int(alpha // 12) * 12, 0, 255)
-        angle_key = int(round(angle / 8.0)) * 8 % 360
-        base_key = (size, color, alpha)
-        base = self.bases.get(base_key)
-        if base is None:
-            base = make_petal(size, color, alpha)
-            self.bases[base_key] = base
-        key = (base_key, angle_key)
-        surf = self.rotated.get(key)
-        if surf is None:
-            surf = pygame.transform.rotate(base, angle_key)
-            self.rotated[key] = surf
-        return surf
+def heart_glow(height: int, color, alpha: int, radius: float) -> pygame.Surface:
+    height = max(10, int(height))
+    width = round(height * HEART_ASPECT)
+    sw, sh = max(8, width // 2), max(8, height // 2)
+    glow = pygame.Surface((sw, sh), pygame.SRCALPHA)
+    glow.fill((*color, alpha))
+    small_mask = pygame.transform.smoothscale(heart_mask(width, height), (sw, sh))
+    glow.blit(small_mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    pad = max(2, round(radius / 2))
+    canvas = pygame.Surface((sw + pad * 2, sh + pad * 2), pygame.SRCALPHA)
+    canvas.blit(glow, (pad, pad))
+    canvas = blur(canvas, radius / 2)
+    return pygame.transform.smoothscale(canvas, ((sw + pad * 2) * 2, (sh + pad * 2) * 2))
 
 
 # ----------------------------------------------------------------------------
-# Акварельная ботаника и золотые орнаменты
+# Фон открытки
 # ----------------------------------------------------------------------------
-BLOOM_TONES = {
-    "rose": ((252, 202, 204), (231, 138, 158), (164, 60, 88), (255, 245, 235)),
-    "peach": ((255, 218, 196), (240, 156, 128), (184, 92, 78), (255, 246, 234)),
-}
 
 
-def quad_bezier(p0, p1, p2, steps: int = 32):
-    pts = []
-    for i in range(steps + 1):
-        t = i / steps
-        mt = 1.0 - t
-        pts.append((
-            mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
-            mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
-        ))
-    return pts
+def make_background() -> pygame.Surface:
+    rng = random.Random(8123)
+    bg = vertical_gradient((WIDTH, HEIGHT), (255, 251, 245), (246, 205, 211))
+
+    # акварельные размывы в низком разрешении
+    wash = pygame.Surface((WIDTH // 5, HEIGHT // 5), pygame.SRCALPHA)
+    colors = ((246, 180, 190), (255, 222, 208), (232, 154, 170), (250, 236, 226))
+    for _ in range(34):
+        cx = rng.uniform(-0.1, 1.1) * wash.get_width()
+        cy = rng.uniform(-0.1, 1.1) * wash.get_height()
+        radius = rng.uniform(0.06, 0.22) * wash.get_width()
+        pts = []
+        for i in range(22):
+            a = math.tau * i / 22
+            r = radius * (0.75 + 0.35 * rng.random())
+            pts.append((round(cx + math.cos(a) * r), round(cy + math.sin(a) * r)))
+        pygame.draw.polygon(wash, (*rng.choice(colors), rng.randint(10, 24)), pts)
+    bg.blit(pygame.transform.smoothscale(blur(wash, 5), (WIDTH, HEIGHT)), (0, 0))
+
+    # тёплый свет за сердцем (низкое разрешение)
+    warm = pygame.Surface((160, 112), pygame.SRCALPHA)
+    pygame.draw.ellipse(warm, (255, 250, 242, 70),
+                        pygame.Rect(37, 30, 86, 70))
+    bg.blit(pygame.transform.smoothscale(blur(warm, 11), (WIDTH, HEIGHT)), (0, 0))
+
+    # мягкие акварельные «букеты» в углах
+    for cx, cy, col in ((140, HEIGHT - 120, (236, 158, 168)),
+                        (WIDTH - 110, 150, (244, 186, 172))):
+        corner = pygame.Surface((320, 224), pygame.SRCALPHA)
+        for i in range(6):
+            x = (cx + rng.uniform(-110, 110)) / 5
+            y = (cy + rng.uniform(-90, 90)) / 5
+            r = rng.uniform(50, 130) / 5
+            pygame.draw.ellipse(corner, (*col, 16),
+                                pygame.Rect(round(x - r), round(y - r * 0.8),
+                                            round(r * 2), round(r * 1.6)))
+        bg.blit(pygame.transform.smoothscale(blur(corner, 8), (WIDTH, HEIGHT)), (0, 0))
+
+    # зерно бумаги
+    grain = pygame.Surface((360, 250))
+    for y in range(grain.get_height()):
+        for x in range(grain.get_width()):
+            v = rng.randint(0, 7)
+            grain.set_at((x, y), (v, v, v))
+    bg.blit(pygame.transform.smoothscale(grain, (WIDTH, HEIGHT)), (0, 0),
+            special_flags=pygame.BLEND_RGB_ADD)
+
+    # виньетка
+    vignette = pygame.Surface((160, 112), pygame.SRCALPHA)
+    for y in range(vignette.get_height()):
+        for x in range(vignette.get_width()):
+            dx = (x / (vignette.get_width() - 1) - 0.5) * 2
+            dy = (y / (vignette.get_height() - 1) - 0.5) * 2
+            d = math.sqrt(dx * dx * 0.9 + dy * dy)
+            a = int(38 * clamp((d - 0.62) / 0.5, 0.0, 1.0) ** 2)
+            if a:
+                vignette.set_at((x, y), (104, 46, 62, a))
+    bg.blit(pygame.transform.smoothscale(vignette, (WIDTH, HEIGHT)), (0, 0))
+
+    # двойная золотая рамка с маленькими ромбиками по углам
+    frame = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    pygame.draw.rect(frame, (*GOLD, 135), (28, 28, WIDTH - 56, HEIGHT - 56), 2,
+                     border_radius=18)
+    pygame.draw.rect(frame, (*GOLD, 80), (44, 44, WIDTH - 88, HEIGHT - 88), 1,
+                     border_radius=12)
+    for cx, cy in ((36, 36), (WIDTH - 36, 36), (36, HEIGHT - 36),
+                   (WIDTH - 36, HEIGHT - 36), (WIDTH // 2, 36),
+                   (WIDTH // 2, HEIGHT - 36)):
+        pygame.draw.polygon(frame, (*GOLD_LIGHT, 175),
+                            [(cx, cy - 5), (cx + 5, cy), (cx, cy + 5), (cx - 5, cy)])
+    bg.blit(frame, (0, 0))
+
+    # золотая пыль
+    for _ in range(48):
+        x = clamp(rng.gauss(WIDTH / 2, 420), 90, WIDTH - 90)
+        y = clamp(rng.gauss(HEIGHT / 2, 320), 110, HEIGHT - 110)
+        pygame.draw.circle(bg, (*GOLD_LIGHT, rng.randint(28, 85)),
+                           (round(x), round(y)), rng.choice((1, 1, 2)))
+    return bg
 
 
-def make_leaf(
-    length: float,
-    width: float,
-    angle: float,
-    fill,
-    alpha: int = 100,
-    vein=None,
-) -> pygame.Surface:
-    """Заострённый акварельный листик."""
-    ss = 2
-    L = max(8, int(round(length * ss)))
-    Wd = max(4, int(round(width * ss)))
-    pad = 3
-    surf = pygame.Surface((L + pad * 2, Wd + pad * 2), pygame.SRCALPHA)
-    pts = []
-    n = 18
-    for i in range(n + 1):
-        u = -1.0 + 2.0 * i / n
-        ww = (Wd / 2.0) * max(0.0, 1.0 - u * u) ** 0.62
-        pts.append((pad + (u + 1.0) * 0.5 * L, pad + Wd / 2.0 - ww))
-    for i in range(n, -1, -1):
-        u = -1.0 + 2.0 * i / n
-        ww = (Wd / 2.0) * max(0.0, 1.0 - u * u) ** 0.62
-        pts.append((pad + (u + 1.0) * 0.5 * L, pad + Wd / 2.0 + ww))
-    pygame.draw.polygon(surf, (*fill, alpha), pts)
-    if vein:
-        pygame.draw.line(
-            surf,
-            (*vein, min(255, alpha + 35)),
-            (pad + 2, pad + Wd // 2),
-            (pad + L - 2, pad + Wd // 2),
-            max(1, ss // 2),
-        )
-    out = pygame.transform.smoothscale(
-        surf, ((L + pad * 2) // ss, (Wd + pad * 2) // ss)
-    )
-    return pygame.transform.rotate(out, angle)
-
-
-def make_blossom(radius: float, tone: str = "rose", rng=None) -> pygame.Surface:
-    """Полупрозрачный акварельный цветок из нескольких слоёв лепестков."""
-    rng = rng or random.Random(11)
-    light, mid, deep, cream = BLOOM_TONES.get(tone, BLOOM_TONES["rose"])
-    ss = 2
-    R = int(radius * ss)
-    pad = int(R * 0.35)
-    total = R * 2 + pad * 2
-    surf = pygame.Surface((total, total), pygame.SRCALPHA)
-    cx = cy = total // 2
-    layers = (
-        (8, 0.48, 0.98, 0.54, 78, light),
-        (6, 0.30, 0.74, 0.42, 96, mid),
-        (5, 0.15, 0.50, 0.30, 114, mid),
-        (3, 0.06, 0.26, 0.19, 130, deep),
-    )
-    for layer_idx, (count, dist, pw, ph, alpha, col) in enumerate(layers):
-        for i in range(count):
-            ang = (
-                math.tau * i / count
-                + layer_idx * 0.62
-                + rng.uniform(-0.09, 0.09)
-            )
-            jitter = rng.uniform(0.88, 1.12)
-            petal = pygame.Surface(
-                (
-                    max(4, int(R * pw * 2 * jitter)),
-                    max(4, int(R * ph * 2 * jitter)),
-                ),
-                pygame.SRCALPHA,
-            )
-            rect = petal.get_rect().inflate(-4, -4)
-            pygame.draw.ellipse(petal, (*col, alpha), rect)
-            # тень у основания лепестка
-            shade_rect = rect.inflate(-int(rect.w * 0.18), -int(rect.h * 0.40))
-            shade_rect.move_ip(0, int(rect.h * 0.20))
-            pygame.draw.ellipse(
-                petal, (*deep, max(12, alpha // 2)), shade_rect
-            )
-            # светлая кромка
-            hl = pygame.Rect(
-                rect.x + int(rect.w * 0.14),
-                rect.y + int(rect.h * 0.08),
-                int(rect.w * 0.50),
-                int(rect.h * 0.28),
-            )
-            pygame.draw.ellipse(petal, (*cream, max(12, alpha // 3)), hl)
-            petal = pygame.transform.rotate(petal, -math.degrees(ang))
-            px = cx + math.cos(ang) * R * dist
-            py = cy + math.sin(ang) * R * dist
-            surf.blit(petal, petal.get_rect(center=(px, py)))
-
-    rr = max(4, int(R * 0.18))
-    pygame.draw.circle(surf, (*deep, 190), (cx, cy), rr)
-    pygame.draw.circle(surf, (*deep, 220), (cx, cy), max(1, int(rr * 0.55)))
-    for i in range(9):
-        a = math.tau * i / 9 + 0.3
-        pygame.draw.circle(
-            surf,
-            (*deep, 215),
-            (int(cx + math.cos(a) * rr * 0.85), int(cy + math.sin(a) * rr * 0.85)),
-            max(1, ss),
-        )
-        pygame.draw.circle(
-            surf,
-            (*GOLD_DEEP, 150),
-            (int(cx + math.cos(a + 0.35) * rr * 0.35),
-             int(cy + math.sin(a + 0.35) * rr * 0.35)),
-            max(1, ss // 2),
-        )
-    surf = soft_blur(surf, 1)
-    return pygame.transform.smoothscale(surf, (total // ss, total // ss))
-
-
-def draw_gold_sprig(surf, start, ctrl, end, rng: random.Random, alpha=120) -> None:
-    pts = quad_bezier(start, ctrl, end, 36)
-    pygame.draw.lines(surf, (*GOLD, alpha), False, pts, 2)
-    for j, t in enumerate((0.22, 0.38, 0.55, 0.72, 0.87)):
-        x, y = pts[min(len(pts) - 1, int(t * (len(pts) - 1)))]
-        x2, y2 = pts[min(len(pts) - 1, int(t * (len(pts) - 1)) + 4)]
-        ang = math.degrees(math.atan2(y2 - y, x2 - x))
-        side = -1 if j % 2 else 1
-        leaf = make_leaf(24, 8, ang + side * 52, GOLD_LIGHT, alpha - 15)
-        surf.blit(leaf, leaf.get_rect(center=(x, y)))
-    pygame.draw.circle(surf, (*GOLD_LIGHT, alpha), (int(end[0]), int(end[1])), 3)
-
-
-def make_bouquet(tone: str = "rose", seed: int = 101) -> pygame.Surface:
-    """Небольшой акварельный букет для угла открытки."""
-    rng = random.Random(seed)
-    w, h = 660, 520
+def make_divider() -> pygame.Surface:
+    w, h = 620, 56
     surf = pygame.Surface((w, h), pygame.SRCALPHA)
-    surf.fill((255, 255, 255, 0))
-    root = (335, 545)
-    flowers = ((182, 286, 96), (366, 206, 72), (486, 336, 54), (272, 404, 27))
-
-    for fx, fy, fr in flowers:
-        ctrl = (
-            (fx + root[0]) // 2 + rng.randint(-55, 55),
-            (fy + root[1]) // 2 + rng.randint(-15, 35),
-        )
-        pts = quad_bezier(root, ctrl, (fx, fy), 38)
-        pygame.draw.lines(surf, (128, 146, 110, 92), False, pts, 4)
-        pygame.draw.lines(surf, (180, 190, 152, 65), False, pts, 1)
-        for j, t in enumerate((0.28, 0.48, 0.70)):
-            idx = min(len(pts) - 1, int(t * (len(pts) - 1)))
-            x, y = pts[idx]
-            x2, y2 = pts[min(len(pts) - 1, idx + 4)]
-            ang = math.degrees(math.atan2(y2 - y, x2 - x))
-            side = -1 if j % 2 else 1
-            leaf = make_leaf(
-                rng.uniform(44, 62),
-                rng.uniform(16, 23),
-                ang + side * rng.uniform(48, 68),
-                rng.choice(LEAF_COLORS),
-                rng.randint(92, 136),
-                vein=(96, 112, 84),
-            )
-            surf.blit(leaf, leaf.get_rect(center=(x, y)))
-
-    draw_gold_sprig(surf, (330, 520), (500, 430), (610, 292), rng, 110)
-    draw_gold_sprig(surf, (320, 520), (160, 400), (92, 286), rng, 100)
-    draw_gold_sprig(surf, (340, 510), (420, 300), (372, 128), rng, 120)
-
-    for fx, fy, fr in flowers:
-        bloom = make_blossom(fr, tone, rng)
-        surf.blit(bloom, bloom.get_rect(center=(fx, fy)))
-
-    # пара свободных лепестков и золотые точки
-    for _ in range(9):
-        px = rng.randint(60, 590)
-        py = rng.randint(270, 490)
-        petal = pygame.Surface((18, 11), pygame.SRCALPHA)
-        pygame.draw.ellipse(petal, (252, 205, 208, 90), petal.get_rect())
-        surf.blit(pygame.transform.rotate(petal, rng.randint(0, 180)), (px, py))
-    for _ in range(12):
-        pygame.draw.circle(
-            surf,
-            (*GOLD_LIGHT, rng.randint(50, 100)),
-            (rng.randint(40, 620), rng.randint(120, 500)),
-            rng.choice((1, 1, 2)),
-        )
+    cy = h // 2
+    for side in (-1, 1):
+        for i in range(200):
+            alpha = int(145 * (1 - i / 200) ** 0.8)
+            x = w // 2 + side * (54 + i)
+            pygame.draw.line(surf, (*GOLD, alpha), (x, cy), (x, cy))
+        x = w // 2 + side * 256
+        pygame.draw.polygon(surf, (*GOLD_LIGHT, 185),
+                            [(x, cy - 4), (x + 4, cy), (x, cy + 4), (x - 4, cy)])
+    heart = make_heart(38)
+    surf.blit(heart, heart.get_rect(center=(w // 2, cy)))
     return surf
-
-
-def make_gold_flourish(size: int = 250) -> pygame.Surface:
-    """Угловой золотой завиток с листьями (рисуется в 2x и уменьшается)."""
-    ss = 2
-    s = size * ss
-    surf = pygame.Surface((s, s), pygame.SRCALPHA)
-
-    main = quad_bezier((0.06 * s, 0.94 * s), (0.20 * s, 0.44 * s), (0.94 * s, 0.06 * s), 90)
-    pygame.draw.lines(surf, (*GOLD, 150), False, main, 2 * ss)
-    inner = quad_bezier((0.10 * s, 0.84 * s), (0.26 * s, 0.42 * s), (0.84 * s, 0.10 * s), 90)
-    pygame.draw.lines(surf, (*GOLD_LIGHT, 80), False, inner, max(1, ss))
-
-    for j, t in enumerate((0.16, 0.30, 0.44, 0.58, 0.72, 0.85)):
-        idx = min(len(main) - 2, int(t * (len(main) - 1)))
-        x, y = main[idx]
-        x2, y2 = main[idx + 2]
-        ang = math.degrees(math.atan2(y2 - y, x2 - x))
-        side = -1 if j % 2 else 1
-        leaf = make_leaf(24 * ss, 8 * ss, ang + side * 58, GOLD, 150)
-        surf.blit(leaf, leaf.get_rect(center=(x + side * 5 * ss, y - 2 * ss)))
-
-    for cx, cy, r in ((0.06 * s, 0.94 * s, 12 * ss), (0.94 * s, 0.06 * s, 10 * ss)):
-        pygame.draw.circle(surf, (*GOLD, 130), (int(cx), int(cy)), int(r), max(1, ss))
-    for _ in range(7):
-        pygame.draw.circle(
-            surf,
-            (*GOLD_LIGHT, 130),
-            (int(0.18 * s + random.random() * 0.5 * s),
-             int(0.18 * s + random.random() * 0.5 * s)),
-            2 * ss,
-        )
-    return pygame.transform.smoothscale(surf, (size, size))
 
 
 # ----------------------------------------------------------------------------
 # Частицы
 # ----------------------------------------------------------------------------
-@dataclass
-class HeartParticle:
-    x: float
-    y: float
-    vx: float
-    vy: float
-    size: float
-    color: tuple
-    life: float
-    max_life: float
-    phase: float = 0.0
-
-    def update(self, dt: float) -> bool:
-        self.life -= dt
-        self.vy += 380.0 * dt
-        self.vx *= 1.0 - 0.45 * dt
-        self.vy *= 1.0 - 0.08 * dt
-        age = self.max_life - self.life
-        self.x += (self.vx + math.sin(self.phase + age * 5.0) * 15.0) * dt
-        self.y += self.vy * dt
-        return self.life > 0.0 and self.y < HEIGHT + 80
-
-    def draw(self, target: pygame.Surface, art: HeartArt) -> None:
-        fade = clamp(self.life / max(0.001, self.max_life), 0.0, 1.0)
-        alpha = int(255 * min(1.0, fade * 1.65))
-        if alpha < 6:
-            return
-        size = max(8, int(round(self.size * (0.55 + 0.45 * fade) / 2.0)) * 2)
-        alpha = max(6, min(255, (alpha // 16) * 16))
-        surf = art.get(size, self.color, alpha=alpha)
-        target.blit(surf, surf.get_rect(center=(round(self.x), round(self.y))))
 
 
-@dataclass
-class SparkParticle:
-    x: float
-    y: float
-    vx: float
-    vy: float
-    size: float
-    color: tuple
-    life: float
-    max_life: float
-    kind: str = "star"
+class FloatingHeart:
+    def __init__(self, rng, height, color, alpha=110):
+        self.surf = make_heart(height, color, mix(color, (120, 24, 50), 0.45))
+        self.surf.set_alpha(alpha)
+        self.x = rng.uniform(40, WIDTH - 40)
+        self.y = rng.uniform(0, HEIGHT)
+        self.speed = rng.uniform(8, 26)
+        self.phase = rng.uniform(0, math.tau)
+        self.drift = rng.uniform(8, 26)
 
-    def update(self, dt: float) -> bool:
-        self.life -= dt
-        self.vy += 320.0 * dt
-        self.vx *= 1.0 - 0.55 * dt
-        self.vy *= 1.0 - 0.16 * dt
+    def update(self, dt, t):
+        self.y -= self.speed * dt
+        if self.y < -60:
+            self.y = HEIGHT + 40
+            self.x = random.uniform(40, WIDTH - 40)
+        return t
+
+    def draw(self, target, t):
+        x = self.x + math.sin(t * 0.9 + self.phase) * self.drift
+        blit_center(target, self.surf, x, self.y)
+
+
+class Spark:
+    _hearts: dict = {}
+
+    @classmethod
+    def heart_sprite(cls, size: int, color):
+        key = (size, color)
+        surf = cls._hearts.get(key)
+        if surf is None:
+            surf = make_heart(size, color, mix(color, (120, 20, 50), 0.5))
+            cls._hearts[key] = surf
+        return surf
+
+    def __init__(self, x, y, rng, color, heart=False):
+        self.x, self.y = x, y
+        angle = rng.uniform(0, math.tau)
+        speed = rng.uniform(120, 520)
+        self.vx = math.cos(angle) * speed
+        self.vy = math.sin(angle) * speed - 60
+        self.life = rng.uniform(0.7, 1.5)
+        self.max_life = self.life
+        self.size = rng.uniform(2.0, 6.0)
+        self.color = color
+        self.heart = heart
+        self.phase = rng.uniform(0, math.tau)
+
+    def update(self, dt):
         self.x += self.vx * dt
         self.y += self.vy * dt
-        return self.life > 0.0 and self.y < HEIGHT + 40
+        self.vy += 240 * dt
+        self.vx *= 0.995
+        self.life -= dt
+        return self.life > 0
 
-    def draw(self, layer: pygame.Surface) -> None:
-        fade = clamp(self.life / max(0.001, self.max_life), 0.0, 1.0)
-        alpha = int(230 * fade)
+    def draw(self, layer, t):
+        alpha = int(230 * clamp(self.life / self.max_life, 0.0, 1.0))
         if alpha < 4:
             return
-        x, y = int(self.x), int(self.y)
-        if self.kind == "dot":
-            pygame.draw.circle(layer, (*self.color, alpha), (x, y),
-                               max(1, int(self.size * fade)))
-            return
-        r = self.size * (0.35 + 0.65 * fade)
-        arm_x = max(1, int(r))
-        arm_y = max(1, int(r * 0.62))
-        pygame.draw.line(layer, (*self.color, alpha), (x - arm_x, y), (x + arm_x, y), 1)
-        pygame.draw.line(layer, (*self.color, alpha), (x, y - arm_y), (x, y + arm_y), 1)
-        if self.size > 3.0:
-            pygame.draw.circle(layer, (*self.color, min(255, alpha + 20)), (x, y), 1)
-
-
-@dataclass
-class Ripple:
-    x: float
-    y: float
-    life: float
-    max_life: float
-    radius: float
-    color: tuple
-
-    def draw(self, layer: pygame.Surface) -> None:
-        p = 1.0 - clamp(self.life / max(0.001, self.max_life), 0.0, 1.0)
-        alpha = int(105 * (1.0 - p) ** 2)
-        if alpha < 3:
-            return
-        r = max(2, int(self.radius * (0.18 + 0.82 * p)))
-        pygame.draw.circle(
-            layer,
-            (*self.color, alpha),
-            (int(self.x), int(self.y)),
-            r,
-            max(1, int(2.5 * (1.0 - p))),
-        )
-
-
-@dataclass
-class Flash:
-    x: float
-    y: float
-    life: float
-    max_life: float
-    radius: float
-    color: tuple
-
-    def draw(self, layer: pygame.Surface) -> None:
-        fade = clamp(self.life / max(0.001, self.max_life), 0.0, 1.0)
-        if fade <= 0.0:
-            return
-        for i in range(7, 0, -1):
-            k = i / 7.0
-            r = max(2, int(self.radius * k * (0.55 + 0.45 * fade)))
-            a = int(8 * fade * (1.0 - k * 0.45))
-            if a:
-                pygame.draw.circle(layer, (*self.color, a), (int(self.x), int(self.y)), r)
-
-
-@dataclass
-class FloatingHeart:
-    x: float
-    y: float
-    height: int
-    color: tuple
-    alpha: int
-    speed: float
-    phase: float
-
-    def reset(self, rng: random.Random, initial: bool = False) -> None:
-        if rng.random() < 0.5:
-            self.x = rng.uniform(46, 330)
+        color = (*self.color, alpha)
+        if self.heart:
+            heart = self.heart_sprite(max(10, round(self.size * 5)), self.color).copy()
+            heart.set_alpha(alpha)
+            blit_center(layer, heart, self.x, self.y)
         else:
-            self.x = rng.uniform(WIDTH - 330, WIDTH - 46)
-        self.y = rng.uniform(-20, HEIGHT) if initial else HEIGHT + rng.uniform(30, 120)
-        self.height = rng.randint(20, 36)
-        self.color = rng.choice(HEART_COLORS)
-        self.alpha = rng.randint(48, 82)
-        self.speed = rng.uniform(16, 32)
-        self.phase = rng.uniform(0, math.tau)
-
-
-@dataclass
-class Petal:
-    x: float
-    y: float
-    size: int
-    color: tuple
-    alpha: int
-    speed: float
-    sway: float
-    sway_speed: float
-    phase: float
-    angle: float
-    spin: float
-    front: bool
-
-    def reset(self, rng: random.Random, initial: bool = False) -> None:
-        self.x = rng.uniform(-20, WIDTH + 20)
-        self.y = rng.uniform(-30, HEIGHT) if initial else -rng.uniform(20, 100)
-        self.size = rng.randint(13, 24)
-        self.color = rng.choice(PETAL_COLORS)
-        self.alpha = rng.randint(80, 150)
-        self.speed = rng.uniform(24, 52)
-        self.sway = rng.uniform(15, 38)
-        self.sway_speed = rng.uniform(0.35, 0.9)
-        self.phase = rng.uniform(0, math.tau)
-        self.angle = rng.uniform(0, 360)
-        self.spin = rng.uniform(-26, 26)
-
-
-@dataclass
-class Twinkle:
-    x: float
-    y: float
-    size: float
-    phase: float
-    speed: float
-    color: tuple
-    drift: float
+            r = max(1, round(self.size))
+            pygame.draw.circle(layer, color, (round(self.x), round(self.y)), r)
+            if self.size > 4:
+                pygame.draw.line(layer, color,
+                                 (round(self.x - r * 2), round(self.y)),
+                                 (round(self.x + r * 2), round(self.y)), 1)
+                pygame.draw.line(layer, color,
+                                 (round(self.x), round(self.y - r * 2)),
+                                 (round(self.x), round(self.y + r * 2)), 1)
 
 
 # ----------------------------------------------------------------------------
 # Сцена
 # ----------------------------------------------------------------------------
+
+
 class Scene:
     def __init__(self):
-        self.rng = random.Random(20260511)
         self.t = 0.0
-        self.hearts = HeartArt()
-        self.petals_art = PetalArt()
+        self.rng = random.Random(2411)
+        self.background = make_background()
+        self.divider = make_divider()
 
-        self.font_subtitle = load_font("body_italic", 38)
-        self.font_line1 = load_font("display_semibold", 45)
-        self.font_line2 = load_font("body_italic", 30)
-        self.font_hint = load_font("body", 21)
-        self.font_toast = load_font("body", 23)
-        self.font_signature = load_font("script", 38)
-        self.font_kicker = load_font("body", 23)
-        self.font_title = load_font("display_bold", 92)
-
-        # --- фоновые слои ---
-        self.vignette = self._build_vignette()
-        self.background = self._build_background()
-
-        # --- сердце ---
-        self.big_heights = list(range(HEART_BASE_HEIGHT, HEART_BASE_HEIGHT + 24, 2))
-        biggest = self.hearts.get(
-            self.big_heights[-1], BIG_TOP, BIG_BOTTOM, sheen=True, depth=True
-        )
-        self.big_frames = []
-        for h in self.big_heights:
-            if h == self.big_heights[-1]:
-                self.big_frames.append(biggest)
+        # кадры пульсации: одно каноническое сердце, остальные — масштабированием
+        self.frames = []
+        biggest = make_heart(HEART_H + 23)
+        for h in range(HEART_H - 22, HEART_H + 24, 3):
+            if h == HEART_H + 23:
+                self.frames.append(biggest)
             else:
-                self.big_frames.append(
-                    pygame.transform.smoothscale(
-                        biggest, (round(h * HEART_ASPECT), h)
-                    )
+                self.frames.append(
+                    pygame.transform.smoothscale(biggest, (round(h * HEART_ASPECT), h))
                 )
-        self.glow_outer = self.hearts.get_glow(
-            HEART_BASE_HEIGHT + 90, (255, 246, 232), alpha=78, blur_radius=44
-        )
-        self.glow_inner = self.hearts.get_glow(
-            HEART_BASE_HEIGHT + 10, (255, 216, 222), alpha=58, blur_radius=18
-        )
-        # Мягкая эллиптическая тень: силуэт сердца в качестве тени давал
-        # тёмную «каплю» под кончиком.
-        shadow = pygame.Surface((640, 260), pygame.SRCALPHA)
-        for sw, sh, a in ((530, 100, 15), (450, 80, 19), (360, 60, 23)):
-            rect = pygame.Rect(0, 0, sw, sh)
-            rect.center = (320, 130)
-            pygame.draw.ellipse(shadow, (116, 34, 52, a), rect)
-        self.heart_shadow = soft_blur(shadow, 26)
 
-        # --- надписи ---
-        self.kicker = self._make_kicker("ДЛЯ ТЕБЯ, МАМА")
-        self.title = gradient_text(
-            "С Днём Матери!",
-            self.font_title,
-            TITLE_TOP,
-            TITLE_BOTTOM,
-            shadow_color=(92, 28, 45),
-            shadow_alpha=38,
-            shadow_offset=(0, 4),
-            shadow_blur=3.0,
-            light_halo=False,
+        self.glow_outer = heart_glow(HEART_H + 80, (255, 244, 232), 78, 46)
+        self.glow_inner = heart_glow(HEART_H + 8, (255, 216, 222), 58, 20)
+
+        shadow = pygame.Surface((620, 230), pygame.SRCALPHA)
+        for w, h, a in ((510, 100, 16), (430, 78, 20), (340, 58, 24)):
+            rect = pygame.Rect(0, 0, w, h)
+            rect.center = (310, 115)
+            pygame.draw.ellipse(shadow, (112, 32, 52, a), rect)
+        self.shadow = blur(shadow, 26)
+
+        # тексты
+        self.title = text_with_shadow(
+            "С Днём Матери!", load_font("PlayfairDisplay-Bold.ttf", 92),
+            (148, 32, 60), shadow=(96, 26, 44), alpha=48, offset=(0, 4), blur_radius=3,
         )
-        self.subtitle = text_with_soft_shadow(
-            "самой любимой маме на свете",
-            self.font_subtitle,
-            (150, 78, 94),
-            shadow_color=(140, 70, 88),
-            shadow_alpha=32,
-            shadow_offset=(0, 1),
-            shadow_blur=1.0,
+        self.kicker = gradient_text(
+            "ДЛЯ ТЕБЯ, МАМА", load_font("PT_Serif-Web-Bold.ttf", 26),
+            (190, 146, 86), (144, 102, 58),
         )
-        self.line1 = text_with_soft_shadow(
-            "Мама, я тебя очень люблю.",
-            self.font_line1,
-            TEXT_DARK,
-            shadow_color=(120, 40, 60),
-            shadow_alpha=34,
-            shadow_offset=(0, 2),
-            shadow_blur=1.8,
+        self.subtitle = text_with_shadow(
+            "самой любимой маме на свете", load_font("PT_Serif-Web-Italic.ttf", 38),
+            (156, 82, 98), alpha=34, offset=(0, 2), blur_radius=2,
         )
-        self.line2 = text_with_soft_shadow(
+        self.line1 = text_with_shadow(
+            "Мама, я тебя очень люблю.", load_font("PT_Serif-Web-Bold.ttf", 44),
+            (138, 44, 70), alpha=36, offset=(0, 3), blur_radius=2,
+        )
+        # тёплые фразы, которые плавно сменяют друг друга
+        praise_font = load_font("PT_Serif-Web-Regular.ttf", 30)
+        praise_lines = (
             "Пусть каждый день будет таким же тёплым, как твои объятия.",
-            self.font_line2,
-            (132, 72, 88),
-            shadow_color=(150, 88, 104),
-            shadow_alpha=30,
-            shadow_offset=(0, 1),
-            shadow_blur=1.0,
+            "Ты умеешь делать обычные дни праздником.",
+            "В твоих руках — весь мой дом.",
+            "Пусть в твоём сердце всегда будет светло.",
+            "Спасибо, что ты есть.",
+            "Ты — мой тихий свет и спокойствие.",
         )
-        self.hint = text_with_soft_shadow(
-            "ПРОБЕЛ / клик — салют   •   S — сохранить   "
-            "•   F11 — полный экран   •   Esc — выход",
-            self.font_hint,
-            (146, 96, 108),
-            shadow_color=(255, 248, 242),
-            shadow_alpha=0,
-            shadow_blur=0,
-            alpha=215,
-        )
-        self.divider = self._build_divider()
-        self.signature = text_with_soft_shadow(
-            "с любовью",
-            self.font_signature,
-            (126, 52, 72),
-            shadow_color=(140, 72, 88),
-            shadow_alpha=38,
-            shadow_offset=(0, 1),
-            shadow_blur=1.0,
-        )
-        self.footer = self._make_footer()
-        self.toast_success = self._make_toast(
-            f"Открытка сохранена: {POSTCARD_NAME}"
-        )
-        self.toast_error = self._make_toast("Не удалось сохранить открытку")
-
-        # --- украшения ---
-        self.twinkles = self._make_twinkles()
-        self.floaters = []
-        for _ in range(5):
-            f = FloatingHeart(0, 0, 30, HEART_COLORS[0], 100, 24, 0)
-            f.reset(self.rng, initial=True)
-            self.floaters.append(f)
-
-        self.petals = []
-        for _ in range(22):
-            p = Petal(
-                0, 0, 18, PETAL_COLORS[0], 120, 32, 20, 0.5, 0, 0, 0,
-                self.rng.random() < 0.42,
+        self.praises = [
+            text_with_shadow(line, praise_font, (134, 76, 92),
+                             alpha=26, offset=(0, 1), blur_radius=1)
+            for line in praise_lines
+        ]
+        # короткие надписи по бокам от сердца
+        note_font = load_font("MarckScript-Regular.ttf", 36)
+        self.side_notes = [
+            (text_with_shadow(text, note_font, (158, 86, 102),
+                              alpha=24, offset=(0, 1), blur_radius=1), x, y)
+            for text, x, y in (
+                ("спасибо за тепло", 246, 590),
+                ("ты — мой свет", 1354, 590),
+                ("всегда рядом", 246, 744),
+                ("моя родная", 1354, 744),
             )
-            p.reset(self.rng, initial=True)
-            self.petals.append(p)
-
-        self.back_petals = list(self.petals)
-        self.front_petals = []
-
-        # --- эффекты ---
-        self.particles: list[HeartParticle] = []
-        self.sparks: list[SparkParticle] = []
-        self.ripples: list[Ripple] = []
-        self.flashes: list[Flash] = []
-        self.fx_layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        self.toast_until = -1.0
-        self.toast_surface = None
-        self.next_auto = 1.2
-
-    # ------------------------------------------------------------------ фон
-    def _build_background(self) -> pygame.Surface:
-        rng = random.Random(5309)
-        bg = pygame.Surface((WIDTH, HEIGHT)).convert()
-        stops = (
-            (0.0, (255, 250, 244)),
-            (0.34, (254, 244, 237)),
-            (0.68, (252, 227, 222)),
-            (1.0, (247, 203, 209)),
-        )
-        for y in range(HEIGHT):
-            pygame.draw.line(
-                bg, sample_stops(stops, y / (HEIGHT - 1)), (0, y), (WIDTH, y)
-            )
-
-        # акварельные разводы — считаем в низком разрешении
-        wash = pygame.Surface((WIDTH // 5, HEIGHT // 5), pygame.SRCALPHA)
-        ww, wh = wash.get_size()
-        for _ in range(30):
-            cx = rng.uniform(-0.1, 1.1) * ww
-            cy = rng.uniform(-0.1, 1.1) * wh
-            base = rng.uniform(0.07, 0.22) * ww
-            col = rng.choice(WASH_COLORS)
-            alpha = rng.randint(9, 22)
-            phase = rng.uniform(0, math.tau)
-            pts = []
-            for i in range(30):
-                a = math.tau * i / 30
-                r = base * (
-                    0.62 + 0.38 * rng.random() + 0.10 * math.sin(3 * a + phase)
-                )
-                pts.append((cx + math.cos(a) * r, cy + math.sin(a) * r))
-            pygame.draw.polygon(wash, (*col, alpha), pts)
-        wash = soft_blur(wash, 5)
-        bg.blit(pygame.transform.smoothscale(wash, (WIDTH, HEIGHT)), (0, 0))
-
-        # тёплый свет за сердцем и по углам
-        blit_center(bg, radial_sprite(570, (255, 252, 246), 42), WIDTH / 2, 640)
-        blit_center(bg, radial_sprite(390, (255, 231, 221), 26), WIDTH / 2, 800)
-        blit_center(bg, radial_sprite(320, (255, 244, 230), 24), 420, 320)
-        blit_center(bg, radial_sprite(300, (255, 236, 230), 22), WIDTH - 380, 870)
-
-        # волокна бумаги
-        fibers = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        for _ in range(650):
-            x = rng.uniform(0, WIDTH)
-            y = rng.uniform(0, HEIGHT)
-            ln = rng.uniform(2, 16)
-            ang = rng.uniform(0, math.tau)
-            if rng.random() < 0.62:
-                col = (255, 255, 255, rng.randint(6, 16))
-            else:
-                col = (161, 124, 109, rng.randint(4, 10))
-            pygame.draw.line(
-                fibers,
-                col,
-                (x, y),
-                (x + math.cos(ang) * ln, y + math.sin(ang) * ln),
-                1,
-            )
-        bg.blit(fibers, (0, 0))
-
-        # зерно бумаги
-        gw, gh = 400, 280
-        grain = pygame.Surface((gw, gh), pygame.SRCALPHA)
-        for y in range(gh):
-            for x in range(gw):
-                v = rng.randint(0, 9)
-                grain.set_at((x, y), (v, v, v, 255))
-        bg.blit(
-            pygame.transform.smoothscale(grain, (WIDTH, HEIGHT)),
-            (0, 0),
-            special_flags=pygame.BLEND_RGB_ADD,
+        ]
+        self.signature = text_with_shadow(
+            "с любовью", load_font("MarckScript-Regular.ttf", 54),
+            (140, 56, 78), alpha=36, offset=(0, 2), blur_radius=1,
         )
 
-        bg.blit(self.vignette, (0, 0))
+        self.floaters = [
+            FloatingHeart(self.rng, self.rng.randint(24, 42),
+                          self.rng.choice(((232, 142, 160), (246, 178, 172), (216, 104, 130))))
+            for _ in range(12)
+        ]
+        self.sparks: list[Spark] = []
+        self.fx = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        self.next_burst = 1.0
 
-        # Акварельные букеты в противоположных углах временно убраны:
-        # крупные полупрозрачные цветы читались как грязные пятна.
-        # Вместо них — мягкие размытые акварельные облака и золотая графика.
-        bouquet = pygame.transform.smoothscale(
-            make_bouquet("rose", 101), (607, 478)
-        )
-        bouquet = soft_blur(bouquet, 9)
-        bg.blit(multiply_alpha(bouquet, 0.20), (-150, HEIGHT - 470))
-        bouquet2 = pygame.transform.flip(make_bouquet("peach", 202), True, False)
-        bouquet2 = pygame.transform.smoothscale(bouquet2, (515, 406))
-        bouquet2 = soft_blur(bouquet2, 9)
-        bg.blit(multiply_alpha(bouquet2, 0.18), (WIDTH - 480, -70))
+    def _draw_praises(self, target: pygame.Surface) -> None:
+        """Плавно чередует тёплые фразы под главной надписью."""
+        count = len(self.praises)
+        period = 5.5
+        pos = self.t / period
+        index = int(pos) % count
+        phase = pos - int(pos)
+        fade = 0.14
 
-        # двойная золотая рамка
-        frame = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        pygame.draw.rect(
-            frame,
-            (*GOLD, 135),
-            (28, 28, WIDTH - 56, HEIGHT - 56),
-            width=2,
-            border_radius=18,
-        )
-        pygame.draw.rect(
-            frame,
-            (*GOLD, 85),
-            (44, 44, WIDTH - 88, HEIGHT - 88),
-            width=1,
-            border_radius=12,
-        )
-        bg.blit(frame, (0, 0))
+        def put(surface, alpha):
+            alpha = clamp(alpha, 0.0, 1.0)
+            if alpha <= 0.01:
+                return
+            layer = surface.copy()
+            layer.set_alpha(round(235 * alpha))
+            blit_center(target, layer, WIDTH / 2, 990)
 
-        # тонкие золотые завитки в углах рамки — только точная деталь,
-        # без крупных «нарисованных кустов».
-        corners = (
-            (64, 64, 5.0, 85.0),
-            (WIDTH - 64, 64, 95.0, 175.0),
-            (64, HEIGHT - 64, 185.0, 265.0),
-            (WIDTH - 64, HEIGHT - 64, 275.0, 355.0),
-        )
-        for cx, cy, a0, a1 in corners:
-            leaf = make_leaf(17, 5, float((a0 + a1) / 2), GOLD_LIGHT, 140)
-            bg.blit(leaf, leaf.get_rect(center=(int(cx), int(cy))))
+        if phase < fade:
+            put(self.praises[(index - 1) % count], 1.0 - phase / fade)
+            put(self.praises[index], phase / fade)
+        elif phase > 1.0 - fade:
+            put(self.praises[index], (1.0 - phase) / fade)
+            put(self.praises[(index + 1) % count], (phase - (1.0 - fade)) / fade)
+        else:
+            put(self.praises[index], 1.0)
 
-        # золотая пыль
-        specks = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        for _ in range(52):
-            x = clamp(rng.gauss(WIDTH / 2, 430), 90, WIDTH - 90)
-            y = clamp(rng.gauss(HEIGHT / 2, 330), 110, HEIGHT - 110)
-            a = rng.randint(30, 95)
-            pygame.draw.circle(
-                specks, (*GOLD_LIGHT, a), (int(x), int(y)), rng.choice((1, 1, 2))
-            )
-        bg.blit(specks, (0, 0))
-        return bg
-
-    def _build_vignette(self) -> pygame.Surface:
-        sw, sh = 160, 112
-        surf = pygame.Surface((sw, sh), pygame.SRCALPHA)
-        cx, cy = (sw - 1) / 2, (sh - 1) / 2
-        for y in range(sh):
-            for x in range(sw):
-                dx = (x - cx) / cx
-                dy = (y - cy) / cy
-                d = math.sqrt(dx * dx * 0.92 + dy * dy)
-                k = clamp((d - 0.60) / 0.55, 0.0, 1.0)
-                a = int(42 * k * k)
-                if a:
-                    surf.set_at((x, y), (104, 44, 62, a))
-        return pygame.transform.smoothscale(surf, (WIDTH, HEIGHT))
-
-    def _build_divider(self) -> pygame.Surface:
-        w, h = 620, 62
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        cx, cy = w // 2, h // 2
-        for side in (-1, 1):
-            # линия плавно истончается к краю
-            for i in range(186):
-                k = i / 185.0
-                a = int(150 * ((1.0 - k) ** 0.72))
-                x = cx + side * (62 + i)
-                pygame.draw.line(surf, (*GOLD, a), (x, cy), (x, cy))
-            ex = cx + side * 250
-            pygame.draw.polygon(
-                surf,
-                (*GOLD, 185),
-                [(ex, cy - 4), (ex + 4, cy), (ex, cy + 4), (ex - 4, cy)],
-            )
-            for dx, ang in ((104, 40), (164, -40)):
-                leaf = make_leaf(23, 7, side * ang, GOLD_LIGHT, 155)
-                surf.blit(leaf, leaf.get_rect(center=(cx + side * dx, cy)))
-            pygame.draw.circle(surf, (*GOLD_LIGHT, 150), (cx + side * 58, cy), 2)
-            pygame.draw.circle(surf, (*GOLD, 90), (cx + side * 72, cy), 1)
-        heart = self.hearts.get(44, (216, 124, 144), (150, 40, 68), sheen=True)
-        surf.blit(heart, heart.get_rect(center=(cx, cy)))
-        pygame.draw.circle(surf, (*GOLD, 80), (cx, cy), 31, 1)
-        return surf
-
-    def _make_kicker(self, text: str) -> pygame.Surface:
-        label = render_tracked(
-            text, self.font_kicker, (172, 130, 74), tracking=9, alpha=235
-        )
-        d = 5
-        gap = 16
-        w = label.get_width() + 2 * (gap + 3 * d)
-        h = max(label.get_height(), 16)
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        surf.blit(label, (gap + 3 * d, (h - label.get_height()) // 2))
-        cy = h // 2
-        for cx in (gap + d, w - gap - d):
-            pygame.draw.polygon(
-                surf,
-                (*GOLD, 200),
-                [(cx, cy - d), (cx + d, cy), (cx, cy + d), (cx - d, cy)],
-            )
-        return surf
-
-    def _make_footer(self) -> pygame.Surface:
-        sig = self.signature
-        w = sig.get_width() + 300
-        h = max(sig.get_height(), 48)
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        surf.blit(sig, ((w - sig.get_width()) // 2, (h - sig.get_height()) // 2))
-        cy = h // 2
-        for side in (-1, 1):
-            inner = w // 2 + side * (sig.get_width() // 2 + 20)
-            tiny = self.hearts.get(15, (198, 116, 134), alpha=215)
-            surf.blit(tiny, tiny.get_rect(center=(inner, cy)))
-            x0 = w // 2 + side * (sig.get_width() // 2 + 38)
-            x1 = w // 2 + side * (sig.get_width() // 2 + 112)
-            for i in range(70):
-                k = i / 69.0
-                a = int(130 * ((1.0 - k) ** 0.65))
-                x = int(x0 + (x1 - x0) * k)
-                pygame.draw.line(surf, (*GOLD, a), (x, cy), (x, cy))
-            dx = x1 + side * 7
-            pygame.draw.polygon(
-                surf,
-                (*GOLD, 180),
-                [(dx, cy - 4), (dx + 4, cy), (dx, cy + 4), (dx - 4, cy)],
-            )
-        return surf
-
-    def _make_toast(self, text: str) -> pygame.Surface:
-        label = self.font_toast.render(text, True, (124, 55, 76))
-        w, h = label.get_width() + 40, label.get_height() + 18
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        pygame.draw.rect(surf, (255, 251, 247, 228), (0, 0, w, h),
-                         border_radius=h // 2)
-        pygame.draw.rect(surf, (218, 154, 169, 150), (0, 0, w, h), width=1,
-                         border_radius=h // 2)
-        surf.blit(label, (20, 9))
-        return surf
-
-    @staticmethod
-    def _inside_heart_zone(x: float, y: float) -> bool:
-        """Запретная зона вокруг сердца: блики не должны лежать на нём."""
-        dx = (x - WIDTH / 2) / (HEART_BASE_HEIGHT * HEART_ASPECT * 0.66)
-        dy = (y - HEART_CY) / (HEART_BASE_HEIGHT * 0.62)
-        return dx * dx + dy * dy < 1.0
-
-    def _make_twinkles(self) -> list[Twinkle]:
+    def burst(self, x: float, y: float, strength: float = 1.0) -> None:
         rng = self.rng
-        result: list[Twinkle] = []
-        palette = [(255, 252, 242), (255, 232, 194), (255, 222, 232)]
-        attempts = 0
-        while len(result) < 40 and attempts < 600:
-            attempts += 1
-            x = clamp(rng.gauss(WIDTH / 2, WIDTH * 0.30), 60, WIDTH - 60)
-            y = clamp(rng.gauss(640, 270), 120, HEIGHT - 90)
-            if self._inside_heart_zone(x, y):
-                continue
-            result.append(
-                Twinkle(
-                    x=x,
-                    y=y,
-                    size=rng.uniform(1.6, 5.2),
-                    phase=rng.uniform(0, math.tau),
-                    speed=rng.uniform(1.0, 3.2),
-                    color=rng.choice(palette),
-                    drift=rng.uniform(3, 10),
-                )
-            )
-        # «главные» звёздочки — только по сторонам от сердца
-        result.append(Twinkle(408, 468, 7.0, 0.4, 2.0, (255, 250, 234), 4.0))
-        result.append(Twinkle(1210, 648, 6.2, 2.0, 1.6, (255, 243, 226), 5.0))
-        result.append(Twinkle(1140, 372, 5.2, 4.3, 2.4, (255, 236, 244), 4.0))
-        return result
+        colors = ((255, 214, 222), (244, 156, 174), (226, 100, 128), (255, 232, 190))
+        for _ in range(round(46 * strength)):
+            self.sparks.append(Spark(x, y, rng, rng.choice(colors),
+                                     heart=rng.random() < 0.45))
 
-    # --------------------------------------------------------------- события
-    def celebrate_tip(self, strength: float = 1.0) -> None:
-        h = self.big_heights[-1]
-        tip_y = HEART_CY + h / 2.0 - 3
-        self._burst(WIDTH / 2 + self.rng.uniform(-8, 8), tip_y,
-                    beauty=strength, fountain=True)
-
-    def celebrate_at(self, x: float, y: float, strength: float = 0.9) -> None:
-        self._burst(x, y, beauty=strength, fountain=False)
-
-    def _burst(self, x: float, y: float, beauty: float = 1.0,
-               fountain: bool = False) -> None:
-        if len(self.particles) > 320:
-            return
-
-        heart_count = max(7, int(round(16 * beauty)))
-        heart_count += 2
-        for i in range(heart_count):
-            if fountain:
-                angle = self.rng.uniform(-math.pi * 0.91, -math.pi * 0.09)
-            else:
-                angle = self.rng.uniform(0, math.tau)
-            speed = self.rng.uniform(150, 480) * (0.78 + beauty * 0.30)
-            x0 = x + (self.rng.uniform(-34, 34) if fountain else 0)
-            y0 = y + (self.rng.uniform(-6, 14) if fountain else 0)
-            self.particles.append(
-                HeartParticle(
-                    x=x0,
-                    y=y0,
-                    vx=math.cos(angle) * speed,
-                    vy=math.sin(angle) * speed - (60 if fountain else 0),
-                    size=self.rng.uniform(18, 40) * (0.8 + beauty * 0.25),
-                    color=self.rng.choice(HEART_COLORS),
-                    life=self.rng.uniform(1.5, 2.7),
-                    max_life=2.7,
-                    phase=self.rng.uniform(0, math.tau),
-                )
-            )
-
-        spark_count = int(round(20 * beauty))
-        for _ in range(spark_count):
-            angle = self.rng.uniform(0, math.tau)
-            speed = self.rng.uniform(150, 520)
-            col = self.rng.choice(SPARK_COLORS)
-            kind = "star" if self.rng.random() < 0.68 else "dot"
-            self.sparks.append(
-                SparkParticle(
-                    x=x + self.rng.uniform(-12, 12),
-                    y=y,
-                    vx=math.cos(angle) * speed,
-                    vy=math.sin(angle) * speed - 35,
-                    size=self.rng.uniform(2.2, 6.2),
-                    color=col,
-                    life=self.rng.uniform(0.5, 1.3),
-                    max_life=1.3,
-                    kind=kind,
-                )
-            )
-
-        self.ripples.append(Ripple(x, y, 0.62, 0.62, 230 * beauty, (255, 219, 225)))
-        self.flashes.append(Flash(x, y, 0.26, 0.26, 230 * beauty, (255, 242, 220)))
-
-    def save_postcard(self, canvas: pygame.Surface) -> Path:
-        path = ROOT / POSTCARD_NAME
-        try:
-            self.draw(canvas, show_hud=False, beat=0.72, clean=True)
-            pygame.image.save(canvas, str(path))
-            self.toast_surface = self.toast_success
-            print(f"Postcard saved: {path}")
-        except (OSError, pygame.error) as exc:
-            self.toast_surface = self.toast_error
-            print(f"Could not save postcard: {exc}")
-        self.toast_until = self.t + 3.4
-        return path
-
-    # --------------------------------------------------------------- анимация
     def update(self, dt: float) -> None:
         dt = min(dt, 0.05)
         self.t += dt
-
-        if self.t >= self.next_auto:
-            self.celebrate_tip(strength=0.42)
-            self.next_auto = self.t + self.rng.uniform(8.0, 11.0)
-
-        for p in self.particles[:]:
-            if not p.update(dt):
-                self.particles.remove(p)
+        for f in self.floaters:
+            f.update(dt, self.t)
+        if self.t >= self.next_burst:
+            self.burst(self.rng.uniform(220, WIDTH - 220),
+                       self.rng.uniform(180, 480), 0.55)
+            self.next_burst = self.t + self.rng.uniform(6.5, 9.0)
         for s in self.sparks[:]:
             if not s.update(dt):
                 self.sparks.remove(s)
-        for r in self.ripples[:]:
-            r.life -= dt
-            if r.life <= 0:
-                self.ripples.remove(r)
-        for f in self.flashes[:]:
-            f.life -= dt
-            if f.life <= 0:
-                self.flashes.remove(f)
 
-        for f in self.floaters:
-            f.y -= f.speed * dt
-            if f.y < -55:
-                f.reset(self.rng)
-
-        for p in self.petals:
-            p.y += p.speed * dt
-            p.x += math.sin(self.t * p.sway_speed + p.phase) * p.sway * dt
-            p.angle += p.spin * dt
-            if p.y > HEIGHT + 40 or p.x < -60 or p.x > WIDTH + 60:
-                p.reset(self.rng)
-
-    # ---------------------------------------------------------------- отрисовка
-    def draw(
-        self,
-        target: pygame.Surface,
-        show_hud: bool = True,
-        beat: float | None = None,
-        clean: bool = False,
-    ) -> None:
+    def draw(self, target: pygame.Surface, show_hud=True, clean=False) -> None:
         target.blit(self.background, (0, 0))
-
-        # дальние сердечки
         for f in self.floaters:
-            wobble = 20 * math.sin(self.t * 1.25 + f.phase)
-            surf = self.hearts.get(f.height, f.color, alpha=f.alpha)
-            target.blit(
-                surf,
-                surf.get_rect(center=(round(f.x + wobble), round(f.y))),
-            )
+            f.draw(target, self.t)
 
-        # лепестки за сердцем
-        for p in self.back_petals:
-            sprite = self.petals_art.get(p.size, p.color, p.alpha, p.angle)
-            target.blit(
-                sprite,
-                sprite.get_rect(center=(round(p.x), round(p.y))),
-            )
+        # двойной пульс сердца
+        phase = (self.t * 1.05) % 1.0
+        beat = math.exp(-(((phase - 0.10) / 0.05) ** 2))
+        beat += 0.6 * math.exp(-(((phase - 0.27) / 0.062) ** 2))
+        beat = clamp(beat, 0.0, 1.0)
+        idx = min(len(self.frames) - 1, round(beat * (len(self.frames) - 1)))
+        heart = self.frames[idx]
 
-        if beat is None:
-            beat = heartbeat(self.t)
-        frame_idx = min(
-            len(self.big_frames) - 1,
-            int(round(beat * (len(self.big_frames) - 1))),
-        )
-        big = self.big_frames[frame_idx]
-        bob = math.sin(self.t * 1.08) * 4.0
-        sway = math.sin(self.t * 0.53) * 3.0
-        cx = WIDTH / 2 + sway
-        cy = HEART_CY + bob
+        cx = WIDTH / 2 + math.sin(self.t * 0.53) * 7
+        cy = HEART_CY + math.sin(self.t * 1.08) * 10
 
-        # свечение, тень и объёмное сердце
         blit_center(target, self.glow_outer, cx, cy)
-        blit_center(target, self.heart_shadow, cx + 6, cy + 198)
+        blit_center(target, self.shadow, cx + 6, cy + 196)
         blit_center(target, self.glow_inner, cx, cy)
-        blit_center(target, big, cx, cy)
+        blit_center(target, heart, cx, cy)
 
-        # частицы
+        self.fx.fill((0, 0, 0, 0))
         if not clean:
-            for p in self.particles:
-                p.draw(target, self.hearts)
-            for p in self.front_petals:
-                sprite = self.petals_art.get(p.size, p.color, p.alpha, p.angle)
-                target.blit(
-                    sprite,
-                    sprite.get_rect(center=(round(p.x), round(p.y))),
-                )
-
-        # мерцающие звёздочки, вспышки и кольца
-        self.fx_layer.fill((0, 0, 0, 0))
-        for sp in self.twinkles:
-            shimmer = 0.5 + 0.5 * math.sin(self.t * sp.speed + sp.phase)
-            a = int(180 * shimmer ** 3)
-            if a < 5:
-                continue
-            x = int(sp.x + math.sin(self.t * 0.35 + sp.phase) * sp.drift)
-            y = int(sp.y + math.cos(self.t * 0.29 + sp.phase) * sp.drift * 0.6)
-            r = sp.size * (0.5 + 0.5 * shimmer)
-            arm_x = max(1, int(round(r)))
-            arm_y = max(1, int(round(r * 0.55)))
-            pygame.draw.line(self.fx_layer, (*sp.color, a),
-                             (x - arm_x, y), (x + arm_x, y), 1)
-            pygame.draw.line(self.fx_layer, (*sp.color, a),
-                             (x, y - arm_y), (x, y + arm_y), 1)
-            if sp.size > 3.4:
-                d = max(1, int(r * 0.5))
-                pygame.draw.line(self.fx_layer, (*sp.color, a // 2),
-                                 (x - d, y - d), (x + d, y + d), 1)
-                pygame.draw.line(self.fx_layer, (*sp.color, a // 2),
-                                 (x + d, y - d), (x - d, y + d), 1)
-
-        if not clean:
-            for f in self.flashes:
-                f.draw(self.fx_layer)
-            for r in self.ripples:
-                r.draw(self.fx_layer)
             for s in self.sparks:
-                s.draw(self.fx_layer)
-        target.blit(self.fx_layer, (0, 0))
+                s.draw(self.fx, self.t)
+        target.blit(self.fx, (0, 0))
 
-        # надписи
-        blit_center(target, self.kicker, WIDTH / 2, 82)
-        blit_center(target, self.title, WIDTH / 2, 182)
-        blit_center(target, self.divider, WIDTH / 2, 292)
-        blit_center(target, self.subtitle, WIDTH / 2, 356)
+        blit_center(target, self.kicker, WIDTH / 2, 96)
+        blit_center(target, self.title, WIDTH / 2, 186)
+        blit_center(target, self.divider, WIDTH / 2, 306)
+        blit_center(target, self.subtitle, WIDTH / 2, 378)
         blit_center(target, self.line1, WIDTH / 2, 928)
-        blit_center(target, self.line2, WIDTH / 2, 984)
-
-        if show_hud:
-            if self.t < self.toast_until and self.toast_surface is not None:
-                blit_center(target, self.toast_surface, WIDTH / 2, 1042)
-            else:
-                blit_center(target, self.hint, WIDTH / 2, 1042)
-        else:
-            blit_center(target, self.footer, WIDTH / 2, 1042)
+        self._draw_praises(target)
+        for note, x, y in self.side_notes:
+            layer = note.copy()
+            layer.set_alpha(round(185 + 28 * math.sin(self.t * 0.8 + x * 0.01)))
+            blit_center(target, layer, x, y)
+        blit_center(target, self.signature, WIDTH / 2, 1050)
 
 
 # ----------------------------------------------------------------------------
 # Приложение
 # ----------------------------------------------------------------------------
-def choose_window_size():
-    """Подбирает комфортный размер окна под экран, сохраняя пропорции 10:7."""
-    try:
-        sizes = pygame.display.get_desktop_sizes()
-        desk_w, desk_h = sizes[0]
-    except (pygame.error, IndexError, AttributeError):
-        desk_w, desk_h = 1600, 900
-    scale = min((desk_w * 0.90) / WIDTH, (desk_h * 0.86) / HEIGHT)
-    scale = clamp(scale, 0.34, 1.0)
-    return (
-        max(640, int(round(WIDTH * scale))),
-        max(448, int(round(HEIGHT * scale))),
-    )
-
-
-def make_window_icon() -> pygame.Surface:
-    icon = pygame.Surface((128, 128), pygame.SRCALPHA)
-    pygame.draw.circle(icon, (255, 250, 244, 255), (64, 64), 62)
-    pygame.draw.circle(icon, (*GOLD, 255), (64, 64), 62, 2)
-    pygame.draw.circle(icon, (244, 214, 214, 255), (64, 64), 54, 1)
-    heart = make_heart(84, BIG_TOP, BIG_BOTTOM, sheen=True)
-    icon.blit(heart, heart.get_rect(center=(64, 66)))
-    return icon
 
 
 class CardApp:
-    def __init__(self, headless: bool = False):
+    def __init__(self, headless=False):
         self.headless = headless
-        pygame.display.set_caption("С Днём Матери!  •  ПРОБЕЛ — салют  •  F11 — полный экран")
-        try:
-            pygame.display.set_icon(make_window_icon())
-        except pygame.error:
-            pass
-        self.window_size = choose_window_size()
-        flags = 0 if headless else pygame.RESIZABLE
-        self.window = pygame.display.set_mode(self.window_size, flags)
-        self.canvas = pygame.Surface((WIDTH, HEIGHT)).convert()
-        self.clock = pygame.time.Clock()
-        self.scene = Scene()
         self.running = True
         self.fullscreen = False
-        self.fit_rect = pygame.Rect(0, 0, WIDTH, HEIGHT)
-        self._mat_shadow = None
-        self._mat_shadow_key = None
-        self.scene.draw(self.canvas, beat=0.55)
-        self.present()
-
-    def toggle_fullscreen(self) -> None:
-        if self.headless:
+        self.clock = pygame.time.Clock()
+        self.scene = Scene()
+        if headless:
+            self.canvas = pygame.Surface((WIDTH, HEIGHT))
+            self.window = None
+            self.scale, self.ox, self.oy = 1.0, 0, 0
             return
-        self.fullscreen = not self.fullscreen
-        if self.fullscreen:
-            self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        else:
-            self.window = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+        sizes = pygame.display.get_desktop_sizes()
+        desk_w, desk_h = sizes[0] if sizes else (1600, 900)
+        scale = min(desk_w * 0.9 / WIDTH, desk_h * 0.86 / HEIGHT)
+        scale = clamp(scale, 0.34, 1.0)
+        win = (max(640, round(WIDTH * scale)), max(448, round(HEIGHT * scale)))
+        self.window = pygame.display.set_mode(win, pygame.RESIZABLE)
+        pygame.display.set_caption("С Днём Матери!  •  ПРОБЕЛ — салют  •  F11 — полный экран")
+        self.canvas = pygame.Surface((WIDTH, HEIGHT))
+        self._fit()
 
-    def window_to_canvas(self, pos):
-        r = self.fit_rect
-        if r.w <= 0 or r.h <= 0 or not r.collidepoint(pos):
-            return None
-        x = (pos[0] - r.x) * WIDTH / r.w
-        y = (pos[1] - r.y) * HEIGHT / r.h
-        return x, y
+    def _fit(self):
+        w, h = self.window.get_size()
+        self.scale = min(w / WIDTH, h / HEIGHT)
+        size = (max(1, round(WIDTH * self.scale)), max(1, round(HEIGHT * self.scale)))
+        self.ox = (w - size[0]) // 2
+        self.oy = (h - size[1]) // 2
+        self.size = size
 
-    def handle_events(self) -> None:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                self.running = False
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    self.running = False
-                elif event.key == pygame.K_SPACE:
-                    self.scene.celebrate_tip(1.0)
-                    self.scene.next_auto = self.scene.t + 8.5
-                elif event.key == pygame.K_s:
-                    self.scene.save_postcard(self.canvas)
-                elif event.key == pygame.K_F11:
-                    self.toggle_fullscreen()
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                pos = self.window_to_canvas(event.pos)
-                if pos is not None:
-                    self.scene.celebrate_at(pos[0], pos[1], 0.85)
-                    self.scene.next_auto = self.scene.t + 8.5
-
-    def _get_mat_shadow(self, out_w: int, out_h: int) -> pygame.Surface:
-        key = (out_w, out_h)
-        if self._mat_shadow_key != key:
-            pad = 70
-            surf = pygame.Surface((out_w + pad * 2, out_h + pad * 2), pygame.SRCALPHA)
-            pygame.draw.rect(
-                surf, (0, 0, 0, 95), (pad, pad + 12, out_w, out_h), border_radius=6
-            )
-            self._mat_shadow = soft_blur(surf, 22)
-            self._mat_shadow_key = key
-        return self._mat_shadow
-
-    def present(self) -> None:
-        window = pygame.display.get_surface()
-        if window is None:
-            return
-        win_w, win_h = window.get_size()
-        if win_w <= 0 or win_h <= 0:
-            return
-
-        if win_w == WIDTH and win_h == HEIGHT:
-            window.blit(self.canvas, (0, 0))
-            self.fit_rect = pygame.Rect(0, 0, WIDTH, HEIGHT)
-        else:
-            window.fill(MAT_COLOR)
-            scale = min(win_w / WIDTH, win_h / HEIGHT)
-            out_w = max(1, int(round(WIDTH * scale)))
-            out_h = max(1, int(round(HEIGHT * scale)))
-            x = (win_w - out_w) // 2
-            y = (win_h - out_h) // 2
-            self.fit_rect = pygame.Rect(x, y, out_w, out_h)
-            if out_w == WIDTH and out_h == HEIGHT:
-                scaled = self.canvas
-            else:
-                scaled = pygame.transform.smoothscale(self.canvas, (out_w, out_h))
-            shadow = self._get_mat_shadow(out_w, out_h)
-            window.blit(shadow, shadow.get_rect(center=(win_w // 2, win_h // 2 + 8)))
-            window.blit(scaled, (x, y))
-            pygame.draw.rect(window, (214, 180, 126), self.fit_rect, 1)
+    def present(self):
+        scaled = pygame.transform.smoothscale(self.canvas, self.size)
+        self.window.fill((34, 20, 26))
+        self.window.blit(scaled, (self.ox, self.oy))
+        pygame.draw.rect(self.window, (*GOLD, 110),
+                         pygame.Rect(self.ox, self.oy, self.size[0], self.size[1]), 1)
         pygame.display.flip()
 
-    def run(self) -> None:
+    def save(self):
+        self.scene.draw(self.canvas, show_hud=False, clean=True)
+        path = ROOT / POSTCARD_NAME
+        try:
+            pygame.image.save(self.canvas, str(path))
+            print(f"Postcard saved: {path}")
+        except (OSError, pygame.error) as exc:
+            print(f"Could not save postcard: {exc}")
+
+    def handle(self, event):
+        if event.type == pygame.QUIT:
+            self.running = False
+        elif event.type == pygame.VIDEORESIZE:
+            self._fit()
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                self.running = False
+            elif event.key == pygame.K_F11:
+                self.fullscreen = not self.fullscreen
+                pygame.display.set_mode(
+                    (WIDTH, HEIGHT) if self.fullscreen else (1440, 1008),
+                    pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE,
+                )
+                self._fit()
+            elif event.key == pygame.K_SPACE:
+                self.scene.burst(WIDTH / 2, HEART_CY - 120)
+            elif event.key == pygame.K_s:
+                self.save()
+        elif event.type == pygame.MOUSEBUTTONDOWN and not self.headless:
+            x = (event.pos[0] - self.ox) / self.scale
+            y = (event.pos[1] - self.oy) / self.scale
+            self.scene.burst(clamp(x, 0, WIDTH), clamp(y, 0, HEIGHT))
+
+    def run(self):
         while self.running:
-            dt = self.clock.tick(FPS) / 1000.0
-            self.handle_events()
+            self.clock.tick(FPS)
+            for event in pygame.event.get():
+                self.handle(event)
             if not self.running:
                 break
-            self.scene.update(dt)
+            self.scene.update(self.clock.get_time() / 1000.0)
             self.scene.draw(self.canvas)
             self.present()
 
-    def render_selftest(self, path: Path) -> None:
+    def render_selftest(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        for i in range(200):
-            self.scene.update(1.0 / 60.0)
-            if i == 120:
-                self.scene.celebrate_tip(1.0)
-        self.scene.draw(self.canvas, show_hud=True, beat=0.55)
+        for _ in range(200):
+            self.scene.update(1 / 60)
+        self.scene.draw(self.canvas, show_hud=True)
         pygame.image.save(self.canvas, str(path))
-
-        # даём салюту догореть — открытка для печати должна быть чистой
         for _ in range(220):
-            self.scene.update(1.0 / 60.0)
-        poster_path = path.with_name(f"{path.stem}_poster{path.suffix}")
-        self.scene.draw(self.canvas, show_hud=False, beat=0.78, clean=True)
-        pygame.image.save(self.canvas, str(poster_path))
+            self.scene.update(1 / 60)
+        poster = path.with_name(f"{path.stem}_poster{path.suffix}")
+        self.scene.draw(self.canvas, show_hud=False, clean=True)
+        pygame.image.save(self.canvas, str(poster))
         print(f"Preview saved: {path}")
-        print(f"Poster saved:  {poster_path}")
-
-
-# ----------------------------------------------------------------------------
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(
-        description="Анимированная открытка «С Днём Матери!»"
-    )
-    parser.add_argument(
-        "--selftest",
-        nargs="?",
-        const=str(ROOT / "build" / "mothers_day_preview.png"),
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    return parser.parse_args(argv)
+        print(f"Poster saved:  {poster}")
 
 
 def main(argv=None) -> int:
-    args = parse_args(argv)
-    headless = bool(args.selftest)
-    if headless:
+    parser = argparse.ArgumentParser(description="Анимированная открытка «С Днём Матери!»")
+    parser.add_argument("--selftest", nargs="?", const=str(ROOT / "build" / "preview.png"))
+    args = parser.parse_args(argv)
+    if args.selftest:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-
     pygame.init()
+    pygame.font.init()
     try:
-        app = CardApp(headless=headless)
+        app = CardApp(headless=bool(args.selftest))
         if args.selftest:
             app.render_selftest(Path(args.selftest))
         else:
