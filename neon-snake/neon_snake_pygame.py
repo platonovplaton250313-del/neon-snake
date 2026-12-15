@@ -17,6 +17,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 
 import pygame
 
@@ -537,36 +538,58 @@ class PygameRoot:
         limit = int(os.environ.get("NEON_SNAKE_TEST_FRAMES", "0") or 0)
         shot = os.environ.get("NEON_SNAKE_SCREENSHOT", "")
         self.last = time.perf_counter()
-        started = self.last
-        while self.running:
-            now = time.perf_counter()
-            self._run_after(now)
-            if not self.running:
-                break
-            self._handle_events()
-            if not self.running:
-                break
-            if self.canvas is not None:
-                self.canvas.draw()
-            pygame.display.flip()
-            frames += 1
-            if limit and frames >= limit:
-                self.running = False
-            if shot and game is not None and frames >= 20:
-                try:
-                    pygame.image.save(self.screen, shot)
-                except pygame.error:
-                    pass
-                shot = ""
-            if getattr(game, "running", True) is False:
-                self.running = False
-            self.clock.tick(60)
-        pygame.quit()
+        last_frame = self.last
+        try:
+            while self.running:
+                now = time.perf_counter()
+                # Движок игры (Game.loop) считает dt по self.root.last.
+                # В Pygame-режиме after-цикла нет, поэтому двигаем last сами.
+                self.last = now
+                dt = min(0.05, now - last_frame)
+                last_frame = now
+                self._run_after(now)
+                if not self.running:
+                    break
+                self._handle_events()
+                if not self.running:
+                    break
+                # Игра обновляется здесь, как в оригинальном tkinter loop().
+                if game is not None and getattr(game, "running", True):
+                    game.update(dt)
+                    game.render()
+                if self.canvas is not None:
+                    self.canvas.draw()
+                pygame.display.flip()
+                frames += 1
+                if limit and frames >= limit:
+                    self.running = False
+                if shot and game is not None and frames >= 20:
+                    try:
+                        pygame.image.save(self.screen, shot)
+                    except pygame.error:
+                        pass
+                    shot = ""
+                if getattr(game, "running", True) is False:
+                    self.running = False
+                self.clock.tick(60)
+        except Exception:
+            try:
+                engine._write_error(traceback.format_exc())
+            except Exception:
+                pass
+            raise
+        finally:
+            pygame.quit()
 
 
 # ------------------------------------------------------------------ игра
 class PygameGame(Game):
     """Game с модальными окнами ввода, нарисованными средствами Pygame."""
+
+    def loop(self):
+        # PygameRoot.run() сам вызывает update/render. Tk-цепочка after()
+        # здесь не нужна и дала бы двойное обновление.
+        return
 
     def __init__(self, root):
         self.prompt_active = False
@@ -657,8 +680,10 @@ class PygameGame(Game):
                 self.prompt_text += ks
             return
         limit = 5 if self.prompt_kind == "online" else 24
-        if ks.isalnum() and len(self.prompt_text) < limit:
-            self.prompt_text += ks.upper()
+        ch = ks.upper()
+        is_ascii = ("A" <= ch <= "Z") or ("0" <= ch <= "9")
+        if is_ascii and len(self.prompt_text) < limit:
+            self.prompt_text += ch
 
     def _submit_online_code(self):
         code = engine.sanitize_room(self.prompt_text)

@@ -191,10 +191,10 @@ curl -L -o "%TEMP%\ns.tgz" https://github.com/platonovplaton250313-del/neon-snak
 
 | Файл | SHA-256 |
 | --- | --- |
-| `NeonSnake.exe` | `A7F2541A29C672337511B6004BAB0127B74DE695DB4A1D5895D3F2C530F5CEC2` |
-| `NeonSnakeSetup.exe` | `50CB3355903AB15C4295796B1BBD55067C22E47B641F0B11AE38DF91A0527530` |
-| `NeonSnakeSetup.tar.gz` | `A41C5B989C129CE007C63E0F532FDFDA27AC35D2B13A2EC54ADDC31C41B5EEFA` |
-| `install.cmd` | `64803250B753493C9CBB0915E0C6EFF62645C204E2D221D8C7EDD1F7E4EE5D40` |
+| `NeonSnake.exe` | `134E118CDBAC3D970F4DE02B8887341FF0549D8D6E76029F9D96436B69F03781` |
+| `NeonSnakeSetup.exe` | `4FD7CDA6AB18A7F2E1A32F75005084375383914FA83CFF75639ADE85EC204C44` |
+| `NeonSnakeSetup.tar.gz` | `096F3B246BB692B94ED1B25267022046D749684BD3C5F86F521449677204F726` |
+| `install.cmd` | `E8B571D2CD24295E2237D8065DA71610644F5D118EB4A829B0C05462DA11840E` |
 
 Проверка в PowerShell:
 
@@ -427,7 +427,7 @@ python neon-snake\installer\build.py
 
    ```bat
    copy neon-snake\installer\bootstrap.cmd neon-snake\dist\install.cmd
-   gh release create v1.3.0 neon-snake\dist\NeonSnake.exe ^
+   gh release create v1.3.1 neon-snake\dist\NeonSnake.exe ^
        neon-snake\dist\NeonSnakeSetup.exe ^
        neon-snake\dist\NeonSnakeSetup.tar.gz neon-snake\dist\install.cmd
    ```
@@ -439,7 +439,7 @@ python neon-snake\installer\build.py
 4. Если менялся сам bootstrap, замените ассет в текущем релизе:
 
    ```bat
-   gh release upload v1.3.0 neon-snake\dist\install.cmd --clobber
+   gh release upload v1.3.1 neon-snake\dist\install.cmd --clobber
    ```
 
 5. Проверьте установку на чистом профиле:

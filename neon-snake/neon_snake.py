@@ -1280,21 +1280,23 @@ class Game:
             return
         self.stop_net()
 
-    def _online_lost(self):
+    def _online_lost(self, reason=""):
         """Потеря связи с брокером: в лобби пробуем переподключиться."""
         self.net_last_role = self.net_role
+        reason = str(reason or "").strip()
+        suffix = (" (%s)" % reason[:60]) if reason and reason != "lost" else ""
         if self.state == "playing":
-            self.net_status = "СВЯЗЬ ПОТЕРЯНА"
+            self.net_status = "СВЯЗЬ ПОТЕРЯНА" + suffix
             self._net_disconnect()
             return
         if self.state in ("netwait", "netconnect"):
             self.net_reconnects += 1
             if self.net_reconnects > NET_RECONNECT_MAX:
                 self.stop_net()
-                self.net_status = "НЕТ СВЯЗИ С БРОКЕРОМ · ПРОВЕРЬТЕ ИНТЕРНЕТ"
+                self.net_status = "НЕТ СВЯЗИ С БРОКЕРОМ · ПРОВЕРЬТЕ ИНТЕРНЕТ" + suffix
                 self.state = "netmenu"
                 return
-            self.net_status = "СВЯЗЬ С БРОКЕРОМ ПОТЕРЯНА · ПЕРЕПОДКЛЮЧАЕМСЯ"
+            self.net_status = "СВЯЗЬ С БРОКЕРОМ ПОТЕРЯНА · ПЕРЕПОДКЛЮЧАЕМСЯ" + suffix
             old, self.net = self.net, None
             if old is not None:
                 old.close()
@@ -1383,7 +1385,7 @@ class Game:
             elif kind == "bye":
                 self._online_peer_left()
             elif kind == "closed":
-                self._online_lost()
+                self._online_lost(msg.get("reason", ""))
             if self.state not in ("netwait", "netconnect"):
                 return
         if (self.net_online and self.net_role == "client" and
@@ -3780,9 +3782,13 @@ def main():
     # запуститься, остаётся прежняя tkinter-версия (NEON_SNAKE_TK=1
     # принудительно включает её для отладки).
     if os.environ.get("NEON_SNAKE_TK") != "1":
+        # В собранном EXE этот файл выполняется как __main__, поэтому
+        # регистрируем себя как neon_snake, чтобы neon_snake_pygame мог
+        # импортировать движок тем же модулем (без второй копии).
+        sys.modules.setdefault("neon_snake", sys.modules[__name__])
         try:
             import neon_snake_pygame
-        except ImportError:
+        except Exception:
             pass
         else:
             try:

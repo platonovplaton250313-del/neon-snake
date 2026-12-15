@@ -34,7 +34,10 @@ def room_code():
 
 
 def sanitize_room(value):
-    text = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+    # Только латиница и цифры: коды комнат ASCII (A/B + 4 символа).
+    # Кириллица визуально похожа, но ломает MQTT-топик и совпадение кода.
+    raw = str(value or "").upper()
+    text = "".join(ch for ch in raw if ("A" <= ch <= "Z") or ("0" <= ch <= "9"))
     return text[:5]
 
 
@@ -373,8 +376,8 @@ class MqttWsClient:
                 if opcode in (0x0, 0x1, 0x2):
                     # MQTT-парсер сам собирает пакет из нескольких кадров.
                     self._feed(payload)
-        except (OSError, ssl.SSLError, ValueError):
-            pass
+        except (OSError, ssl.SSLError, ValueError) as exc:
+            self._last_error = str(exc) or exc.__class__.__name__
         finally:
             self.connected = False
             if ws is not None:
@@ -382,7 +385,8 @@ class MqttWsClient:
             self._ws = None
             self._rx = b""
             if not self.closed_by_user and self.on_close:
-                self.on_close("lost")
+                reason = str(getattr(self, '_last_error', '') or 'lost')
+                self.on_close(reason)
 
     def close(self, graceful=True):
         self.closed_by_user = True
@@ -456,7 +460,7 @@ class OnlineLink:
         self.alive = False
         self.ready = False
         if not self.closed_by_user:
-            self.events.put({"t": "closed", "reason": reason})
+            self.events.put({"t": "closed", "reason": str(reason)})
 
     def send(self, msg):
         if not self.alive or not self.client.connected:
