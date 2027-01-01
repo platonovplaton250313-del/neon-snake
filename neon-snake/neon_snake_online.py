@@ -107,7 +107,7 @@ class _WebSocket:
             "Sec-WebSocket-Version: 13\r\n"
             "Sec-WebSocket-Protocol: mqtt\r\n"
             "Origin: https://platonovplaton250313-del.github.io\r\n"
-            "User-Agent: NEON-SNAKE/1.3.0\r\n"
+            "User-Agent: NEON-SNAKE/1.3.1\r\n"
             "\r\n" % (self.path, self.host, self.port, key)
         )
         sock.sendall(request.encode("ascii"))
@@ -353,8 +353,11 @@ class MqttWsClient:
             ws.connect()
             ws.send_frame(self._build_connect(), 0x2)
             last_ping = time.monotonic()
+            connect_deadline = time.monotonic() + CONNECT_TIMEOUT
             while not self._stop.is_set():
                 now = time.monotonic()
+                if not self.connected and now > connect_deadline:
+                    raise OSError("connect timeout")
                 if self.connected and now - last_ping >= KEEPALIVE / 2.0:
                     last_ping = now
                     ws.send_frame(b"\xc0\x00", 0x2)
@@ -433,8 +436,30 @@ class OnlineLink:
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
         self.client.on_close = self._on_close
+        # Резервный брокер: сначала по первому символу кода, затем другой.
+        primary = broker_for(self.code)
+        all_brokers = list(BROKERS.values())
+        self.brokers = [primary] + [b for b in all_brokers if b is not primary]
+        self.broker_index = 0
 
     def start(self):
+        self._connect_broker(self.broker_index)
+
+    def _connect_broker(self, index):
+        if index >= len(self.brokers):
+            self.events.put({"t": "closed", "reason": "все брокеры недоступны"})
+            return
+        self.broker_index = index
+        self.broker = self.brokers[index]
+        self.broker_name = self.broker["name"]
+        client_id = "neon-pc-%s-%04x" % ("h" if self.role == "host" else "g",
+                                         random.randint(0, 0xFFFF))
+        self.client = MqttWsClient(
+            self.broker, client_id, will_topic=self.own_topic,
+            will_payload=json.dumps({"t": "bye", "role": self.role}))
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_message
+        self.client.on_close = self._on_close
         self.client.connect()
 
     def _on_connect(self):
@@ -457,10 +482,17 @@ class OnlineLink:
             self.events.put(msg)
 
     def _on_close(self, reason):
+        was_ready = self.ready
         self.alive = False
         self.ready = False
         if not self.closed_by_user:
+            if not was_ready and self.broker_index < len(self.brokers) - 1:
+                next_index = self.broker_index + 1
+                self.events.put({"t": "closed", "reason": "пробуем %s..." % self.brokers[next_index]["name"]})
+                threading.Timer(1.0, lambda: self._connect_broker(next_index)).start()
+                return
             self.events.put({"t": "closed", "reason": str(reason)})
+
 
     def send(self, msg):
         if not self.alive or not self.client.connected:
