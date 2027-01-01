@@ -32,7 +32,7 @@ from collections import deque
 from datetime import date, timedelta
 
 from neon_snake_online import (OnlineLink, broker_name, room_code,
-                               sanitize_room)
+                               sanitize_room, BROKERS)
 
 try:                     # звук есть только на Windows
     import winsound
@@ -148,6 +148,7 @@ PROMO_CODES = {
 
 NET_PORT = 45871
 NET_MATCH_TIME = 90.0
+CURRENT_VERSION = "1.3.2"
 NET_ONLINE_PING = 3.0
 NET_ONLINE_STATE_INTERVAL = 0.25
 NET_ONLINE_TIMEOUT = 15.0
@@ -569,6 +570,9 @@ class Game:
         self.shop_sel = 0
         self.shop_status = ""
         self.shop_status_color = MUTED
+        self.update_available = False
+        self.update_version = ""
+        self.update_status = ""
 
         # --- сеть ---
         self.net = None
@@ -590,6 +594,8 @@ class Game:
         self.net_online = False
         self.net_room = ""
         self.net_broker = ""
+        self.net_broker_custom = ""
+        self.net_broker_sel = 0
         self.net_peer_id = ""
         self.net_ready = False
         self.net_started = False
@@ -644,6 +650,7 @@ class Game:
             "cheats": default_cheat_flags(),
             "usedCodes": [],
             "daily": {"last": "", "streak": 0},
+            "net_history": [],
         }
         try:
             with open(self._save_path(), "r", encoding="utf-8") as f:
@@ -697,6 +704,9 @@ class Game:
                     eco["daily"]["streak"] = max(0, min(7, streak))
                 except (TypeError, ValueError):
                     pass
+            net_history = data.get("net_history")
+            if isinstance(net_history, list):
+                eco["net_history"] = net_history[-20:]
         except Exception:
             pass
 
@@ -736,7 +746,8 @@ class Game:
                            "ownedCheats": self.eco["ownedCheats"],
                            "cheats": self.eco["cheats"],
                            "usedCodes": self.eco["usedCodes"],
-                           "daily": self.eco["daily"]},
+                           "daily": self.eco["daily"],
+                           "net_history": self.eco.get("net_history", [])},
                           f, ensure_ascii=False, indent=1)
         except Exception:
             pass
@@ -1192,6 +1203,68 @@ class Game:
         self.play_sound("menu")
         return True
 
+    def open_netbroker(self):
+        """Экран ручного выбора MQTT-брокера для онлайн-игры."""
+        self.stop_net()
+        self.net_broker_sel = 0
+        self.net_broker_custom = ""
+        self.state = "netbroker"
+        self.play_sound("menu")
+
+    def set_netbroker(self, index):
+        """Применить выбранный брокер и вернуться в сетевое меню."""
+        brokers = list(BROKERS.values())
+        if index < len(brokers):
+            self.net_broker = brokers[index]["name"]
+        else:
+            self.net_broker = self.net_broker_custom or "Custom"
+        self.state = "netmenu"
+        self.net_status = "БРОКЕР: %s" % self.net_broker
+        self.play_sound("menu")
+
+    def open_net_history(self):
+        """Экран истории сетевых матчей."""
+        self.stop_net()
+        self.state = "net_history"
+        self.play_sound("menu")
+
+    def _netbroker_action(self):
+        if self.net_broker_sel == 0:
+            self.set_netbroker(0)
+        elif self.net_broker_sel == 1:
+            self.set_netbroker(1)
+        elif self.net_broker_sel == 2:
+            self._open_prompt("broker", "БРОКЕР В РУЧНУЮ",
+                              "WSS АДРЕС БРОКЕРА (MQTT ОБЕСТЕННЫЙ)",
+                              "wss://broker.emqx.io:8084/mqtt",
+                              "ENTER — ПРИМЕНИТЬ      ESC — ОТМЕНА",
+                              initial=self.net_broker_custom,
+                              status="ВВЕДИТЕ WSS-АДРЕС")
+        else:
+            self.state = "netmenu"
+            self.play_sound("menu")
+
+    def _submit_custom_broker(self):
+        value = self.prompt_text.strip()
+        if not value:
+            self._set_prompt_status("ВВЕДИТЕ АДРЕС БРОКЕРА", MAGENTA)
+            return
+        self.net_broker_custom = value
+        self._close_prompt()
+        # Парсим хост/порт/путь из WSS URL
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(value)
+            host = parsed.hostname or ""
+            port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+            path = parsed.path or "/mqtt"
+            self.net_broker = "Custom (%s:%d%s)" % (host, port, path)
+        except Exception:
+            self.net_broker = "Custom"
+        self.state = "netmenu"
+        self.net_status = "БРОКЕР: %s" % self.net_broker
+        self.play_sound("menu")
+
     def _online_loadout_payload(self):
         """Поля сразу для ПК и для PWA: sk/ch и skin/cheats."""
         skin = self.eco["skin"]
@@ -1265,8 +1338,13 @@ class Game:
     def _online_peer_left(self):
         self.net_last_role = self.net_role
         if self.state == "playing":
-            self.net_status = "СВЯЗЬ ПОТЕРЯНА"
-            self._net_disconnect()
+            room, role = self.net_room, self.net_role
+            self.stop_net()
+            self.net_room = room
+            self.net_role = role
+            self.net_online = True
+            self.net_status = "СОПЕРНИК ОТКЛЮЧИЛСЯ · НАЖМИТЕ ENTER ДЛЯ ПЕРЕПОДКЛЮЧЕНИЯ"
+            self.state = "netreconnect"
             return
         if self.state in ("netwait", "netconnect"):
             if self.net_role == "host":
@@ -1286,8 +1364,13 @@ class Game:
         reason = str(reason or "").strip()
         suffix = (" (%s)" % reason[:60]) if reason and reason != "lost" else ""
         if self.state == "playing":
-            self.net_status = "СВЯЗЬ ПОТЕРЯНА" + suffix
-            self._net_disconnect()
+            room, role = self.net_room, self.net_role
+            self.stop_net()
+            self.net_room = room
+            self.net_role = role
+            self.net_online = True
+            self.net_status = "СВЯЗЬ ПОТЕРЯНА%s · НАЖМИТЕ ENTER ДЛЯ ПЕРЕПОДКЛЮЧЕНИЯ" % suffix
+            self.state = "netreconnect"
             return
         if self.state in ("netwait", "netconnect"):
             self.net_reconnects += 1
@@ -1337,6 +1420,60 @@ class Game:
                 self.net_reconnecting = True
                 self.net_reconnect_at = time.monotonic() + NET_RECONNECT_DELAY
 
+    def _netreconnect_retry(self):
+        """Попытка переподключиться к той же комнате и начать матч заново."""
+        self.net_online = True
+        if self.net is not None:
+            return
+        code = self.net_room
+        role = self.net_role or self.net_last_role
+        if not code or role not in ("host", "client"):
+            self.stop_net()
+            self.state = "netmenu"
+            return
+        self.net_reconnects = 0
+        self.net_reconnecting = False
+        self.net_ready = False
+        self.net_started = False
+        self.net_join_attempts = 0
+        self.net_join_at = 0.0
+        self.net_ping_at = 0.0
+        link_role = "host" if role == "host" else "guest"
+        try:
+            self.net = OnlineLink(link_role, code)
+            self.net.start()
+            self.net_status = "ПЕРЕПОДКЛЮЧЕНИЕ · ЖДЁМ СОПЕРНИКА…"
+        except Exception as exc:
+            self.net = None
+            self.net_status = "НЕ УДАЛОСЬ ПЕРЕПОДКЛЮЧИТЬСЯ: %s" % exc
+            return
+        self.state = "netwait"
+
+    def check_for_updates(self):
+        """Проверяет наличие новой версии на GitHub Releases (в фоне)."""
+        import urllib.request, json, threading
+
+        def _fetch():
+            try:
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/platonovplaton250313-del/neon-snake/releases/latest",
+                    headers={"User-Agent": "NEON-SNAKE/%s" % CURRENT_VERSION})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                tag = str(data.get("tag_name", "")).lstrip("v")
+                if tag and tag != CURRENT_VERSION:
+                    self.update_available = True
+                    self.update_version = tag
+                    self.update_status = "ДОСТУПНО ОБНОВЛЕНИЕ v%s" % tag
+                else:
+                    self.update_available = False
+                    self.update_status = "ОБНОВЛЕНИЙ НЕТ"
+            except Exception as exc:
+                self.update_available = False
+                self.update_status = "ОШИБКА ПРОВЕРКИ: %s" % exc
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
     def _online_keepalive(self):
         link = self.net
         if not self.net_online or link is None or not link.ready:
@@ -1346,8 +1483,8 @@ class Game:
             self.net_ping_at = now
             link.send({"t": "ping"})
         if self.state == "playing" and now - link.last_peer > NET_ONLINE_TIMEOUT:
-            self.net_status = "СВЯЗЬ С СОПЕРНИКОМ ПОТЕРЯНА"
-            self._net_disconnect()
+            self.net_status = "СВЯЗЬ С СОПЕРНИКОМ ПОТЕРЯНА · НАЖМИТЕ ENTER ДЛЯ ПЕРЕПОДКЛЮЧЕНИЯ"
+            self.state = "netreconnect"
 
     def _poll_online_lobby(self):
         link = self.net
@@ -1386,6 +1523,11 @@ class Game:
                 self._online_peer_left()
             elif kind == "closed":
                 self._online_lost(msg.get("reason", ""))
+            elif kind == "rematch" and self.net_role == "host" and self.state == "dead" and self.net_over:
+                self.net.send({"t": "again", "v": 1})
+                self._begin_net_rematch()
+            elif kind == "again" and self.net_role == "client" and self.state == "dead" and self.net_over:
+                self._begin_net_rematch()
             if self.state not in ("netwait", "netconnect"):
                 return
         if (self.net_online and self.net_role == "client" and
@@ -1489,6 +1631,10 @@ class Game:
             self.host_net()
         elif self.net_menu_sel == 3:
             self.join_net()
+        elif self.net_menu_sel == 4:
+            self.open_netbroker()
+        elif self.net_menu_sel == 5:
+            self.open_net_history()
         else:
             self.back_to_menu()
 
@@ -1503,6 +1649,7 @@ class Game:
         self.menu_sel = 0
         self.state = "menu"
         self.save_game()
+        self.check_for_updates()
 
     # ------------------------------------------------ клетки и стены
     def _reachable(self, start):
@@ -2015,6 +2162,13 @@ class Game:
         self.net.send({"t": "over", "winner": winner, "reason": reason,
                        "s1": self.score,
                        "s2": self.rivals[0]["score"] if self.rivals else 0})
+        self._add_net_history(winner, reason)
+
+    def _net_send_rematch(self):
+        """Отправить запрос на реванш сопернику."""
+        if self.net is None:
+            return
+        self.net.send({"t": "rematch", "v": 1})
 
     def _net_end_client(self, msg):
         if self.mode != "net" or self.net_role != "client" or self.net_over \
@@ -2036,6 +2190,39 @@ class Game:
             self.shake = 12.0
         self.flash = 0.9
         self._commit_best()
+        self._add_net_history(self.net_winner, self.death_reason)
+
+    def _add_net_history(self, winner, reason):
+        """Записывает результат сетевого матча в историю."""
+        hist = self.eco.setdefault("net_history", [])
+        entry = {
+            "when": time.strftime("%Y-%m-%d %H:%M"),
+            "role": self.net_role or "?",
+            "winner": winner,
+            "reason": reason,
+            "score": self.score,
+            "opp": self.rivals[0]["score"] if self.rivals else 0,
+        }
+        hist.append(entry)
+        if len(hist) > 20:
+            del hist[0]
+        self.save_game()
+
+    def _begin_net_rematch(self):
+        """Начать новый матч по реваншу (сброс счёта, та же комната)."""
+        self.net_over = False
+        self.net_winner = 0
+        self.net_won = False
+        self.net_lost = False
+        self.death_reason = "crash"
+        self.state = "playing"
+        self.reset()
+        self.acc = 0.0
+        if self.net_role == "host":
+            self._net_host_send(0.0, force=True)
+        elif self.net_online:
+            self._online_send_join()
+        self.play_sound("menu")
 
     def _net_disconnect(self):
         if self.state == "playing":
@@ -2067,6 +2254,11 @@ class Game:
             elif kind in ("bye", "closed"):
                 self._net_disconnect()
                 break
+            elif kind == "rematch" and self.net_role == "host" and self.state == "dead" and self.net_over:
+                self.net.send({"t": "again", "v": 1})
+                self._begin_net_rematch()
+            elif kind == "again" and self.net_role == "client" and self.state == "dead" and self.net_over:
+                self._begin_net_rematch()
 
     def _net_client_frame(self, dt):
         self._poll_net_link()
@@ -2120,6 +2312,11 @@ class Game:
 
         if self.state != "playing":
             return
+
+        if self.net_online:
+            self._poll_online_lobby()
+            if self.state != "playing":
+                return
 
         if self.mode == "net":
             if self.net_role == "client":
@@ -2498,15 +2695,42 @@ class Game:
 
         elif self.state == "netmenu":
             if up:
-                self.net_menu_sel = (self.net_menu_sel - 1) % 5
+                self.net_menu_sel = (self.net_menu_sel - 1) % 7
                 self.play_sound("menu")
             elif down:
-                self.net_menu_sel = (self.net_menu_sel + 1) % 5
+                self.net_menu_sel = (self.net_menu_sel + 1) % 7
                 self.play_sound("menu")
             elif enter:
                 self._net_menu_action()
             elif ks == "escape":
                 self.back_to_menu()
+
+        elif self.state == "netbroker":
+            if up:
+                self.net_broker_sel = (self.net_broker_sel - 1) % 4
+                self.play_sound("menu")
+            elif down:
+                self.net_broker_sel = (self.net_broker_sel + 1) % 4
+                self.play_sound("menu")
+            elif enter:
+                self._netbroker_action()
+            elif ks == "escape":
+                self.state = "netmenu"
+                self.play_sound("menu")
+
+        elif self.state == "netreconnect":
+            if enter:
+                self._netreconnect_retry()
+            elif ks == "escape":
+                self.stop_net()
+                self.state = "netmenu"
+                self.net_status = ""
+                self.play_sound("menu")
+
+        elif self.state == "net_history":
+            if ks == "escape":
+                self.state = "netmenu"
+                self.play_sound("menu")
 
         elif self.state in ("netwait", "netconnect"):
             if ks == "escape":
@@ -2601,6 +2825,8 @@ class Game:
                 elif ks in ("m", "ь"):
                     self.leave_net()
                     self.open_modes()
+                elif ks in ("r", "к") and not self.net_over:
+                    self._net_send_rematch()
                 return
             if ks in ("space", "return", "kp_enter", "r", "к"):
                 self.start_game()
@@ -3132,6 +3358,12 @@ class Game:
             self.draw_pause()
         elif self.state == "netmenu":
             self.draw_netmenu()
+        elif self.state == "netbroker":
+            self.draw_netbroker()
+        elif self.state == "netreconnect":
+            self.draw_netreconnect()
+        elif self.state == "net_history":
+            self.draw_net_history()
         elif self.state in ("netwait", "netconnect"):
             self.draw_netwait()
         elif self.state == "dead" and self.time - self.dead_at > 0.45:
@@ -3390,6 +3622,10 @@ class Game:
                 text="СКИН: %s   ·   ЧИТЫ: %d" %
                      (skin_name, len(self.active_cheat_ids())),
                 font=(F_UI, 8, "bold"), fill="#5f7d9e")
+        upd_color = MAGENTA if self.update_available else "#5f7d9e"
+        self._t(cx, y0 + 468,
+                text=self.update_status or "ВЕРСИЯ %s" % CURRENT_VERSION,
+                font=(F_UI, 8), fill=upd_color)
         self._t(cx, y0 + 478, text="↑ ↓ — выбор        Enter — открыть        Esc — выход",
                 font=(F_UI, 9), fill=MUTED)
 
@@ -3448,7 +3684,8 @@ class Game:
 
         pulse = 0.5 + 0.5 * math.sin(self.time * 3.2)
         labels = ("СОЗДАТЬ ОНЛАЙН-КОМНАТУ", "ВОЙТИ ПО КОДУ",
-                  "ХОСТ В ЛОКАЛЬНОЙ СЕТИ", "ПОДКЛЮЧИТЬСЯ ПО IP", "НАЗАД")
+                  "ХОСТ В ЛОКАЛЬНОЙ СЕТИ", "ПОДКЛЮЧИТЬСЯ ПО IP",
+                  "ВЫБРАТЬ БРОКЕР В РУЧНУЮ", "ИСТОРИЯ СЕТЕВЫХ МАТЧЕЙ", "НАЗАД")
         for i, label in enumerate(labels):
             selected = (i == self.net_menu_sel)
             hot = MAGENTA if i == 4 else (GOLD if i < 2 else CYAN)
@@ -3467,6 +3704,73 @@ class Game:
                     font=(F_UI, 8, "bold"), fill="#ff8fc0", width=x1 - x0 - 40)
         self._t(cx, y0 + 360, text="↑ ↓ — выбор      Enter — открыть      Esc — назад",
                 font=(F_UI, 8), fill=MUTED)
+
+    def draw_netbroker(self):
+        x0, y0 = FX + 110, FY + 76
+        x1, y1 = FX + FIELD_W - 110, FY + FIELD_H - 76
+        self._panel(x0, y0, x1, y1, 22)
+        cx = (x0 + x1) / 2
+        self._glow_text(cx, y0 + 38, "БРОКЕР ДЛЯ ОНЛАЙНА", 22, CYAN, "#0e5c78")
+        self._t(cx, y0 + 64,
+                text="если по умолчанию не соединяется — выберите другой",
+                font=(F_UI, 9, "italic"), fill="#5f7d9e")
+
+        brokers = list(BROKERS.values())
+        labels = [("%s — %s" % (b["name"], b["host"])) for b in brokers]
+        labels += ["СВОЙ WSS-АДРЕС", "НАЗАД"]
+        for i, label in enumerate(labels):
+            selected = (i == self.net_broker_sel)
+            hot = MAGENTA if i == len(labels) - 1 else CYAN
+            self._button(cx, y0 + 100 + i * 44, 420, 36, label,
+                         0.5 if selected else 0.0, hot=hot, active=selected)
+
+        if self.net_broker_custom:
+            self._t(cx, y0 + 300,
+                    text="сохранён свой адрес: %s" % self.net_broker_custom,
+                    font=(F_UI, 8), fill="#5f7d9e", width=x1 - x0 - 30)
+        self._t(cx, y0 + 360, text="↑ ↓ — выбор      Enter — применить      Esc — назад",
+                font=(F_UI, 8), fill=MUTED)
+
+    def draw_netreconnect(self):
+        x0, y0 = FX + 110, FY + 76
+        x1, y1 = FX + FIELD_W - 110, FY + FIELD_H - 76
+        self._panel(x0, y0, x1, y1, 22)
+        cx = (x0 + x1) / 2
+        self._glow_text(cx, y0 + 38, "СВЯЗЬ ПОТЕРЯНА", 24, MAGENTA, "#5c1a3e")
+        self._t(cx, y0 + 72, text=self.net_status,
+                font=(F_UI, 10, "bold"), fill="#ff8fc0", width=x1 - x0 - 40)
+        self._button(cx, y0 + 130, 360, 36, "ПОВТОРИТЬ ПОДКЛЮЧЕНИЕ",
+                     0.5, hot=CYAN, active=True)
+        self._button(cx, y0 + 176, 360, 36, "ВЕРНУТЬСЯ В МЕНЮ",
+                     0.0, hot=MAGENTA, active=False)
+        self._t(cx, y0 + 260, text="Enter — повторить      Esc — в меню",
+                font=(F_UI, 8), fill=MUTED)
+
+    def draw_net_history(self):
+        x0, y0 = FX + 110, FY + 76
+        x1, y1 = FX + FIELD_W - 110, FY + FIELD_H - 76
+        self._panel(x0, y0, x1, y1, 22)
+        cx = (x0 + x1) / 2
+        self._glow_text(cx, y0 + 38, "ИСТОРИЯ СЕТЕВЫХ МАТЧЕЙ", 20, CYAN, "#0e5c78")
+        hist = self.eco.get("net_history", [])
+        if not hist:
+            self._t(cx, y0 + 100, text="ПОКА НЕТ СЕТЕВЫХ МАТЧЕЙ",
+                    font=(F_UI, 10), fill="#5f7d9e")
+        else:
+            yy = y0 + 70
+            self._t(cx, yy, text="когда          роль   счёт      причина",
+                    font=(F_UI, 8), fill="#5f7d9e")
+            yy += 22
+            for entry in reversed(hist[-10:]):
+                line = "%s  %-6s %d-%d   %s" % (
+                    entry.get("when", ""),
+                    entry.get("role", "?"),
+                    entry.get("score", 0),
+                    entry.get("opp", 0),
+                    entry.get("reason", ""))
+                self._t(cx, yy, text=line, font=(F_UI, 8), fill="#e8eef4")
+                yy += 22
+        self._t(cx, y0 + 360, text="Esc — назад", font=(F_UI, 8), fill=MUTED)
 
     def draw_netwait(self):
         x0, y0 = FX + 120, FY + 110

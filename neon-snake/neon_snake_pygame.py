@@ -663,6 +663,8 @@ class PygameGame(Game):
                 self._apply_promo_code(self.prompt_text)
             elif self.prompt_kind == "online":
                 self._submit_online_code()
+            elif self.prompt_kind == "broker":
+                self._submit_custom_broker()
             else:
                 self._submit_lan_ip()
             return
@@ -677,6 +679,11 @@ class PygameGame(Game):
             self.prompt_text = ""
         if self.prompt_kind == "ip":
             if ks in "0123456789.:" and len(self.prompt_text) < 21:
+                self.prompt_text += ks
+            return
+        if self.prompt_kind == "broker":
+            # WSS URL: разрешаем латиницу, цифры и символы адреса
+            if ks in "0123456789abcdefghijklmnopqrstuvwxyz.-:/_%" and len(self.prompt_text) < 64:
                 self.prompt_text += ks
             return
         limit = 5 if self.prompt_kind == "online" else 24
