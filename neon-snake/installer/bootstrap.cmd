@@ -15,7 +15,7 @@ set "URL=https://github.com/platonovplaton250313-del/neon-snake/releases/latest/
 set "WORK=%TEMP%\neon-snake-bootstrap"
 set "ARCHIVE=%WORK%\setup.tar.gz"
 set "EXE=%WORK%\NeonSnakeSetup.exe"
-set "EXPECT_SHA=D951209F6221BB89BACB0856621E9BF65769230A542B9B80DA5F73ADBEFC5A24"
+set "EXPECT_SHA=F76969B1EA9926CADF303FCDA6282B1686C7BD78BCD2394845BED592AB88E772"
 
 echo.
 echo   NEON SNAKE - installing

@@ -21,7 +21,7 @@ import sys
 import time
 
 APP_NAME = "NeonSnake"
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 GAME_NAME = "NeonSnake.exe"
 SETUP_NAME = "NeonSnakeSetup.exe"
 
