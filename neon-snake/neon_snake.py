@@ -146,6 +146,24 @@ PROMO_CODES = {
     "GOLDDIGGER": {"cheat": "rich"},
 }
 
+# ------------------------------------------------ ежедневные квесты
+QUEST_TEMPLATES = (
+    {"id": "eat_apples", "title": "ЯБЛОКОЛЮБ", "desc": "Съешь 10 яблок за одну игру",
+     "kind": "eat_apples", "target": 10, "reward": 100, "type": "daily"},
+    {"id": "score_500", "title": "500 ОЧКОВ", "desc": "Набери 500 очков за игру",
+     "kind": "score", "target": 500, "reward": 150, "type": "daily"},
+    {"id": "play_games", "title": "ТРИ ПЫТКИ", "desc": "Сыграй 3 игры в любом режиме",
+     "kind": "play_game", "target": 3, "reward": 200, "type": "daily"},
+    {"id": "use_cheat", "title": "ЧИТАТЕЛЬ", "desc": "Запусти игру с любым читом",
+     "kind": "use_cheat", "target": 1, "reward": 100, "type": "daily"},
+    {"id": "win_net", "title": "ПОБЕДА В СЕТИ", "desc": "Выиграй сетевой матч",
+     "kind": "win_net", "target": 1, "reward": 300, "type": "daily"},
+    {"id": "eat_stars", "title": "ЗВЁЗDOЛОВ", "desc": "Собери 5 звёзд за игру",
+     "kind": "eat_stars", "target": 5, "reward": 150, "type": "daily"},
+    {"id": "network_play", "title": "СЕТЕВОЙ ИГРОК", "desc": "Сыграй одну сетевую игру",
+     "kind": "play_net", "target": 1, "reward": 150, "type": "daily"},
+)
+
 NET_PORT = 45871
 NET_MATCH_TIME = 90.0
 CURRENT_VERSION = "1.3.2"
@@ -651,6 +669,8 @@ class Game:
             "usedCodes": [],
             "daily": {"last": "", "streak": 0},
             "net_history": [],
+            "quests": [],
+            "quests_last_reset": "",
         }
         try:
             with open(self._save_path(), "r", encoding="utf-8") as f:
@@ -707,6 +727,12 @@ class Game:
             net_history = data.get("net_history")
             if isinstance(net_history, list):
                 eco["net_history"] = net_history[-20:]
+            quests = data.get("quests")
+            if isinstance(quests, list):
+                eco["quests"] = quests[-10:]
+            quests_reset = data.get("quests_last_reset")
+            if isinstance(quests_reset, str):
+                eco["quests_last_reset"] = quests_reset[:10]
         except Exception:
             pass
 
@@ -816,6 +842,58 @@ class Game:
         self.play_sound("special")
         self._shop_note("ЕЖЕДНЕВНЫЙ БОНУС +%d ◆" % daily["reward"], GOLD)
 
+    def _quests_reset_if_needed(self):
+        """Генерирует новые ежедневные квесты, если прошла новая дата."""
+        today = date_key()
+        if self.eco.get("quests_last_reset") == today and self.eco.get("quests"):
+            return
+        import random as _random
+        chosen = _random.sample(list(QUEST_TEMPLATES), 3)
+        self.eco["quests"] = []
+        for tpl in chosen:
+            self.eco["quests"].append({
+                "id": tpl["id"],
+                "title": tpl["title"],
+                "desc": tpl["desc"],
+                "kind": tpl["kind"],
+                "target": tpl["target"],
+                "reward": tpl["reward"],
+                "type": tpl["type"],
+                "progress": 0,
+                "completed": False,
+                "claimed": False,
+            })
+        self.eco["quests_last_reset"] = today
+        self.save_game()
+
+    def quests_list(self):
+        """Возвращает список квестов с текущим прогрессом (генерирует при необходимости)."""
+        self._quests_reset_if_needed()
+        return list(self.eco.get("quests", []))
+
+    def _quest_progress(self, kind, amount=1):
+        """Обновляет прогресс квестов данного типа."""
+        for q in self.eco.get("quests", []):
+            if q.get("completed") or q.get("claimed"):
+                continue
+            if q.get("kind") == kind:
+                q["progress"] = min(q.get("target", 1), q.get("progress", 0) + amount)
+                if q["progress"] >= q.get("target", 1):
+                    q["completed"] = True
+                    self.play_sound("special")
+        self.save_game()
+
+    def claim_quest_reward(self, quest_id):
+        """Забрать награду за выполненный квест."""
+        for q in self.eco.get("quests", []):
+            if q.get("id") == quest_id and q.get("completed") and not q.get("claimed"):
+                q["claimed"] = True
+                self.add_coins(q.get("reward", 0))
+                self.save_game()
+                self._shop_note("КВЕСТ ЗАВЕРШЁН: +%d ◆" % q.get("reward", 0), GOLD)
+                return True
+        return False
+
     def open_shop(self):
         self.stop_net()
         self.shop_tab = 0
@@ -833,15 +911,26 @@ class Game:
             return len(SKINS)
         if self.shop_tab == 1:
             return len(CHEATS)
-        return 1
+        if self.shop_tab == 2:
+            return 1
+        return len(self.quests_list())
 
     def _shop_action(self):
         if self.shop_tab == 0:
             self._buy_skin(SKINS[self.shop_sel])
         elif self.shop_tab == 1:
             self._buy_cheat(CHEATS[self.shop_sel])
-        else:
+        elif self.shop_tab == 2:
             self._prompt_code()
+        else:
+            self._claim_selected_quest()
+
+    def _claim_selected_quest(self):
+        quests = self.quests_list()
+        if not quests or self.shop_sel >= len(quests):
+            return
+        q = quests[self.shop_sel]
+        self.claim_quest_reward(q.get("id", ""))
 
     def _buy_skin(self, skin):
         sid = skin["id"]
@@ -1571,6 +1660,7 @@ class Game:
                 self.state = "netmenu"
 
     def _begin_net_play(self):
+        self._quest_progress("play_net", 1)
         self.net_over = False
         self.net_won = False
         self.net_winner = 0
@@ -2159,6 +2249,8 @@ class Game:
                 self.shake = 12.0
             self.flash = 0.9
         self._commit_best()
+        if winner == 1:
+            self._quest_progress("win_net", 1)
         self.net.send({"t": "over", "winner": winner, "reason": reason,
                        "s1": self.score,
                        "s2": self.rivals[0]["score"] if self.rivals else 0})
@@ -2190,6 +2282,8 @@ class Game:
             self.shake = 12.0
         self.flash = 0.9
         self._commit_best()
+        if self.net_won:
+            self._quest_progress("win_net", 1)
         self._add_net_history(self.net_winner, self.death_reason)
 
     def _add_net_history(self, winner, reason):
@@ -2466,6 +2560,7 @@ class Game:
         self.score += gain
         self.score_pulse = 1.0
         self.apples += 1
+        self._quest_progress("eat_apples", 1)
         self._new_food()
         every = self.special_every
         if self.apples % every == 0 and self.special is None:
@@ -2485,6 +2580,7 @@ class Game:
         self.score += gain
         self.score_pulse = 1.0
         self.stars += 1
+        self._quest_progress("eat_stars", 1)
         self.special = None
         if self.settings.get("shake"):
             self.shake = max(self.shake, 5.0)
@@ -2656,6 +2752,11 @@ class Game:
             self.save_game()
         else:
             self.new_record = False
+        self._quest_progress("score", self.score)
+        self._quest_progress("play_game", 1)
+        active = self.active_cheat_ids()
+        if active:
+            self._quest_progress("use_cheat", 1)
         self.grant_coins()
 
     # ------------------------------------------------ ввод
@@ -2744,12 +2845,12 @@ class Game:
             if ks in ("d", "в"):
                 self.claim_daily()
             elif left:
-                self.shop_tab = (self.shop_tab - 1) % 3
+                self.shop_tab = (self.shop_tab - 1) % 4
                 self.shop_sel = 0
                 self.shop_status = ""
                 self.play_sound("menu")
             elif right:
-                self.shop_tab = (self.shop_tab + 1) % 3
+                self.shop_tab = (self.shop_tab + 1) % 4
                 self.shop_sel = 0
                 self.shop_status = ""
                 self.play_sound("menu")
@@ -3442,7 +3543,7 @@ class Game:
         self._t(x1 - 83, y0 + 28, text="◆ %d" % self.eco["coins"],
                 font=(F_TITLE, 13, "bold"), fill=GOLD)
 
-        tabs = ("СКИНЫ", "ЧИТЫ", "КОДЫ")
+        tabs = ("СКИНЫ", "ЧИТЫ", "КОДЫ", "КВЕСТЫ")
         tw, th, gap = 150, 28, 10
         total = len(tabs) * tw + (len(tabs) - 1) * gap
         tx = cx - total / 2
@@ -3462,8 +3563,10 @@ class Game:
             self._draw_shop_skins(x0, y0, x1)
         elif self.shop_tab == 1:
             self._draw_shop_cheats(x0, y0, x1)
-        else:
+        elif self.shop_tab == 2:
             self._draw_shop_codes(cx, y0)
+        else:
+            self._draw_shop_quests(cx, y0)
 
         if self.shop_status:
             self._t(cx, y0 + 448, text=self.shop_status,
@@ -3582,6 +3685,48 @@ class Game:
         self._t(cx, card_y0 + 268,
                 text="Серия растёт при ежедневном входе: 40 → 100 ◆",
                 font=(F_UI, 8), fill="#4f6a8a")
+
+    def _draw_shop_quests(self, cx, y0):
+        card_x0, card_x1 = cx - 260, cx + 260
+        card_y0, card_y1 = y0 + 108, y0 + 396
+        self.rrect(card_x0, card_y0, card_x1, card_y1, 18,
+                   fill=mix(PANEL_BG, CYAN, 0.035),
+                   outline=mix("#16304a", CYAN, 0.24), width=2)
+        self._glow_text(cx, card_y0 + 36, "ЕЖЕДНЕВНЫЕ КВЕСТЫ", 20, CYAN, "#0e5c78")
+
+        quests = self.quests_list()
+        yy = card_y0 + 70
+        for i, q in enumerate(quests):
+            selected = (i == self.shop_sel)
+            done = q.get("completed", False)
+            claimed = q.get("claimed", False)
+            pct = q.get("progress", 0) / max(q.get("target", 1), 1)
+            bar_w = 200 * pct
+            color = GOLD if done else (CYAN if selected else "#6f86a1")
+            status = "ГОТОВО" if done and not claimed else ("ПОЛУЧЕНО" if claimed else "%d/%d" % (q.get("progress", 0), q.get("target", 1)))
+            self.rrect(card_x0 + 20, yy - 2, card_x1 - 20, yy + 30, 8,
+                       fill=mix("#081220", CYAN, 0.10 if selected else 0.02),
+                       outline=mix("#16304a", CYAN, 0.5 if selected else 0.12),
+                       width=2 if selected else 1)
+            self._t(card_x0 + 36, yy + 4, text=q.get("title", ""),
+                    font=(F_UI, 9, "bold"), fill=color)
+            self._t(card_x0 + 36, yy + 20, text=q.get("desc", ""),
+                    font=(F_UI, 8), fill="#6f86a1")
+            # progress bar
+            self.rrect(card_x0 + 36, yy + 36, card_x0 + 36 + bar_w, yy + 46, 4,
+                       fill=color)
+            self._t(card_x1 - 60, yy + 8, text="+%d ◆" % q.get("reward", 0),
+                    font=(F_UI, 8, "bold"), fill=GOLD if done else MUTED)
+            if done and not claimed:
+                self._t(card_x1 - 70, yy + 24, text="Enter — забрать", font=(F_UI, 8), fill=GOLD)
+            yy += 44
+
+        if not quests:
+            self._t(cx, card_y0 + 100, text="КВЕСТЫ ОБНОВЛЯЮТСЯ КАЖДЫЙ ДЕНЬ",
+                    font=(F_UI, 10), fill="#5f7d9e")
+
+        self._t(cx, card_y0 + 320, text="Enter — забрать награду за выбранный квест",
+                font=(F_UI, 8), fill=MUTED)
 
     # ------------------------------------------------ меню
     def draw_menu(self):
